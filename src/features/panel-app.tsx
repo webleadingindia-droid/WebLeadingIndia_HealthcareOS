@@ -1,0 +1,69 @@
+"use client";
+// Connects each page's view key (see data/panels.ts) to its screen.
+import { useEffect, useState, type ReactNode } from "react";
+import { ScopeCtx, TENANTS } from "@/lib/scope";
+import { pagesOf } from "@/data/panels";
+import { AppShell } from "@/layouts/app-shell";
+import { Empty, Skeleton } from "@/components/ui";
+import { CreateInvoice, Invoices, Outstanding, Payments, Receipts, RecordPayment } from "./billing";
+import { LeadDetailPage, LeadSearch, Leads, NewEnquiry, Patients } from "./leads";
+import { Appointments, ApptDetail, ApptHistory, Booking, CheckIn, Followups } from "./schedule";
+import * as P from "./platform";
+import * as O from "./organisation";
+import * as D from "./dashboards";
+
+type Props = { id?: string; title: string };
+
+const VIEWS: Record<string, (p: Props) => ReactNode> = {
+  // Platform
+  superDashboard: (p) => <P.PlatformOverview title={p.title} />, saasDashboard: (p) => <P.PlatformOverview title={p.title} />, platformAnalytics: (p) => <P.PlatformOverview title={p.title} />,
+  usage: () => <P.Usage />, orgs: (p) => <P.Orgs title={p.title} id={p.id} />, orgAdd: (p) => <P.OrgAdd title={p.title} />, orgDetail: (p) => <P.OrgDetail id={p.id} />,
+  registrations: (p) => <P.Orgs title={p.title} mode="registrations" />, orgSupport: (p) => <P.Orgs title={p.title} mode="support" />, subscriptions: (p) => <P.Orgs title={p.title} mode="subscriptions" />,
+  onboarding: () => <P.Onboarding />, plans: () => <P.Plans />, platformRevenue: (p) => <P.PlatformRevenue title={p.title} />,
+  platformPayments: (p) => <P.SubPayments title={p.title} />, subscriptionPayments: (p) => <P.SubPayments title={p.title} />,
+  subOutstanding: (p) => <P.SubPayments title={p.title} only={["Due", "Overdue"]} />, subHistory: (p) => <P.SubPayments title={p.title} only={["Paid", "Refunded"]} />,
+  refunds: (p) => <P.SubPayments title={p.title} only={["Refunded"]} />, subInvoices: (p) => <P.SubPayments title={p.title} invoices />,
+  admins: (p) => <P.PlatformUsers title={p.title} admins />, users: (p) => <P.PlatformUsers title={p.title} />, storage: () => <P.Storage />, features: () => <P.Features />, audit: () => <P.AuditLog />,
+  security: () => <O.Security />, platformConfig: (p) => <O.Settings title={p.title} name="platform" />, financeSettings: (p) => <O.Settings title={p.title} name="finance" />,
+  tickets: (p) => <P.Tickets title={p.title} />, resolutions: (p) => <P.Tickets title={p.title} resolved />, ticketDetail: (p) => <P.TicketDetail id={p.id} />,
+  categories: (p) => <P.TicketGroups by="category" title={p.title} />, priorities: (p) => <P.TicketGroups by="priority" title={p.title} />, ticketBoard: (p) => <P.TicketGroups by="status" title={p.title} />,
+  supportDashboard: (p) => <P.SupportOverview title={p.title} />, supportReports: (p) => <P.SupportOverview title={p.title} />, financeAdminDashboard: () => <P.FinanceOverview />,
+  platformReports: (p) => <D.Reports title={p.title} />,
+  // Organisation dashboards and reports
+  orgDashboard: (p) => <D.OrgDashboard title={p.title} />, clinicDashboard: (p) => <D.OrgDashboard title={p.title} />, branchDashboard: (p) => <D.OrgDashboard title={p.title} />,
+  receptionDashboard: () => <D.ReceptionDashboard />, counsellorDashboard: () => <D.CounsellorDashboard />, doctorDashboard: () => <D.DoctorDashboard />, billingDashboard: () => <D.BillingDashboard />,
+  revenue: (p) => <D.Revenue title={p.title} />, revenueReports: (p) => <D.Revenue title={p.title} />, financialReports: (p) => <D.Revenue title={p.title} />, reports: (p) => <D.Reports title={p.title} />,
+  staffPerformance: (p) => <D.StaffPerformance title={p.title} />, myPerformance: (p) => <D.StaffPerformance title={p.title} mine />, activities: () => <D.Activities />,
+  // Leads, patients, schedule
+  leads: () => <Leads />, leadDetail: (p) => <LeadDetailPage id={p.id} />, newEnquiry: () => <NewEnquiry />, leadSearch: () => <LeadSearch />,
+  patients: () => <Patients />, doctorPatients: () => <Patients />, registerPatient: () => <Patients registerOnly />,
+  followups: () => <Followups />, followupCalendar: () => <Followups calendar />, appointments: () => <Appointments />, booking: () => <Booking />, checkin: () => <CheckIn />,
+  apptDetail: (p) => <ApptDetail id={p.id} />, apptHistory: () => <ApptHistory />,
+  // Billing
+  invoices: (p) => <Invoices id={p.id} />, createInvoice: () => <CreateInvoice />, payments: () => <Payments />, paymentHistory: () => <Payments history />,
+  recordPayment: () => <RecordPayment />, outstanding: () => <Outstanding />, receipts: () => <Receipts />,
+  // Organisation management
+  conversions: (p) => <O.Conversions title={p.title} />, doctorWorkflow: (p) => <O.Conversions title={p.title} />, pendingDecisions: (p) => <O.Conversions title={p.title} only="Pending Decision" />,
+  services: () => <O.Services />, staff: (p) => <O.StaffPage title={p.title} />, orgUsers: (p) => <O.StaffPage title={p.title} access />, branches: () => <O.Branches />,
+  tasks: () => <O.Tasks />, notifications: () => <O.Notifications />, mySubscription: () => <O.MySubscription />,
+  orgSettings: (p) => <O.Settings title={p.title} name="org" />, permissions: () => <O.Permissions />, profile: (p) => <O.Settings title={p.title} name="profile" />,
+};
+
+export function PanelApp({ panel, slug, id }: { panel: string; slug: string; id?: string }) {
+  const [branch, setBranch] = useState("");
+  const [tenant, setTenant] = useState(TENANTS[0]);
+  // Demo data lives in the browser, so render after mount to avoid hydration mismatches.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const page = pagesOf(panel).find((p) => p[0] === slug)!;
+  const view = VIEWS[page[2]];
+  if (!mounted) return <div className="p-6"><Skeleton /></div>;
+  return (
+    <ScopeCtx.Provider value={{ panel, branch, tenant }}>
+      <AppShell slug={slug} branch={branch} setBranch={setBranch} tenant={tenant} setTenant={setTenant}>
+        {/* The key resets screen state when the page, record or organisation changes. */}
+        <div key={`${panel}/${slug}/${id}/${tenant}/${branch}`}>{view ? view({ id, title: page[1] }) : <Empty title="This screen is not built yet" />}</div>
+      </AppShell>
+    </ScopeCtx.Provider>
+  );
+}

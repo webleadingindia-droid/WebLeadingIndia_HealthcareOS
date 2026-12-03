@@ -1,0 +1,1714 @@
+
+===== src\app\[panel]\[[...slug]]\page.tsx =====
+import { notFound } from "next/navigation";
+import { PANELS, pagesOf } from "@/data/panels";
+import { PanelApp } from "@/features/panel-app";
+
+export default async function Page({ params }: { params: Promise<{ panel: string; slug?: string[] }> }) {
+  const { panel, slug = [] } = await params;
+  const [page = "", id, ...rest] = slug;
+  // A page is reachable only if it appears in that role's navigation.
+  if (!Object.hasOwn(PANELS, panel) || rest.length || !pagesOf(panel).some((p) => p[0] === page)) notFound();
+  return <PanelApp panel={panel} slug={page} id={id} />;
+}
+
+
+===== src\app\error.tsx =====
+"use client";
+export default function ErrorPage({ reset }: { error: Error; reset: () => void }) {
+  return <div className="p-10 text-center"><h1 className="text-lg font-semibold">Something went wrong</h1><p className="mt-2 text-sm text-slate-500">Your data has not been changed.</p><button type="button" onClick={reset} className="mt-4 rounded-lg bg-brand-700 px-4 py-2 text-sm text-white">Try again</button></div>;
+}
+
+
+===== src\app\globals.css =====
+@import "tailwindcss";
+
+@theme {
+  --color-brand-50: #ecfdf5;
+  --color-brand-100: #d1fae5;
+  --color-brand-200: #a7f3d0;
+  --color-brand-500: #10b981;
+  --color-brand-600: #059669;
+  --color-brand-700: #047857;
+  --color-brand-800: #065f46;
+  --color-brand-900: #064e3b;
+  --color-brand-950: #022c22;
+  --color-canvas: #f5f9f7;
+  --color-ink: #17211d;
+  --color-line: #e3e8e6;
+  --font-sans: "Inter", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+}
+
+body { background: var(--color-canvas); color: var(--color-ink); -webkit-font-smoothing: antialiased; }
+button, a, select, summary { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--color-brand-600); outline-offset: 2px; }
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: #fff; }
+}
+
+
+===== src\app\layout.tsx =====
+import type { Metadata, Viewport } from "next";
+import type { ReactNode } from "react";
+import "./globals.css";
+import { StoreProvider } from "@/lib/store";
+
+export const metadata: Metadata = { title: "Healthcare Revenue OS · WEB LEADING INDIA", description: "Recover More. Grow Smarter.", icons: { icon: "/icon.svg" } };
+export const viewport: Viewport = { width: "device-width", initialScale: 1 };
+
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return <html lang="en-IN"><body><StoreProvider>{children}</StoreProvider></body></html>;
+}
+
+
+===== src\app\loading.tsx =====
+import { Skeleton } from "@/components/ui";
+export default function Loading() { return <div className="p-6"><Skeleton /></div>; }
+
+
+===== src\app\not-found.tsx =====
+import Link from "next/link";
+export default function NotFound() {
+  return <div className="p-10 text-center"><h1 className="text-lg font-semibold">Page not found</h1><Link href="/" className="mt-3 inline-block text-sm text-brand-700 underline">Back to role selection</Link></div>;
+}
+
+
+===== src\app\page.tsx =====
+import Link from "next/link";
+import { PANELS } from "@/data/panels";
+
+export default function Home() {
+  return (
+    <main className="min-h-screen">
+      <header className="bg-brand-950 px-6 py-14 text-white">
+        <div className="mx-auto max-w-5xl">
+          <p className="text-xs font-semibold tracking-[0.2em] text-brand-200">WEB LEADING INDIA</p>
+          <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-5xl">Healthcare Revenue OS</h1>
+          <p className="mt-3 text-lg text-brand-100">Recover More. Grow Smarter.</p>
+        </div>
+      </header>
+      <div className="mx-auto max-w-5xl px-6 py-8">
+        <p className="mb-5 text-sm text-slate-500">Demo mode: choose a role to explore. Sign-in and access control arrive with the backend phase. All data is fictional.</p>
+        {(["platform", "org"] as const).map((area) => (
+          <section key={area} className="mb-8">
+            <h2 className="mb-3 text-sm font-semibold">{area === "platform" ? "Platform team" : "Healthcare organisation"}</h2>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {Object.entries(PANELS).filter(([, p]) => p.area === area).map(([key, p]) => (
+                <Link key={key} href={`/${key}`} className="rounded-xl border border-line bg-white p-4 shadow-sm transition hover:border-brand-500 hover:shadow-md">
+                  <b className="text-sm">{p.name}</b><span className="mt-1 block text-xs text-slate-500">{p.blurb}</span>
+                </Link>
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+    </main>
+  );
+}
+
+
+===== src\components\charts.tsx =====
+"use client";
+// Dependency-free charts with hover read-outs.
+import { useState } from "react";
+import { Empty, cn } from "./ui";
+
+const COLORS = ["#047857", "#0284c7", "#d97706", "#7c3aed", "#db2777", "#64748b", "#65a30d", "#0d9488"];
+type Fmt = (n: number) => string;
+const plain: Fmt = (n) => n.toLocaleString("en-IN");
+
+/** Grouped columns or lines over categories. */
+export function TrendChart({ labels, series, format = plain, kind = "bar" }: { labels: string[]; series: { name: string; values: number[] }[]; format?: Fmt; kind?: "bar" | "line" }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const max = Math.max(1, ...series.flatMap((s) => s.values));
+  const W = 600, H = 200, step = W / labels.length;
+  const y = (v: number) => H - (Math.max(0, v) / max) * (H - 10);
+  const at = hover ?? labels.length - 1;
+  return (
+    <figure>
+      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+        {series.map((s, i) => <span key={s.name} className="flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: COLORS[i] }} />{s.name}: <b className="tabular-nums">{format(s.values[at] ?? 0)}</b></span>)}
+        <span className="ml-auto text-slate-500">{labels[at]}</span>
+      </div>
+      <div className="mb-1 text-[10px] text-slate-400">Peak {format(max)}</div>
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-52 w-full" role="img" aria-label={series.map((s) => `${s.name}: ${s.values.map((v, i) => `${labels[i]} ${format(v)}`).join(", ")}`).join(". ")} onMouseLeave={() => setHover(null)}>
+        {[0, 0.25, 0.5, 0.75, 1].map((g) => <line key={g} x1={0} x2={W} y1={y(max * g)} y2={y(max * g)} stroke="#e3e8e6" vectorEffect="non-scaling-stroke" />)}
+        {hover !== null && <rect x={hover * step} y={0} width={step} height={H} fill="#ecfdf5" />}
+        {kind === "bar"
+          ? series.map((s, i) => { const w = (step * 0.6) / series.length; return s.values.map((v, j) => <rect key={`${i}-${j}`} x={j * step + step * 0.2 + i * w} y={y(v)} width={w * 0.88} height={H - y(v)} rx={2} fill={COLORS[i]} />); })
+          : series.map((s, i) => <polyline key={s.name} fill="none" stroke={COLORS[i]} strokeWidth={2.5} vectorEffect="non-scaling-stroke" points={s.values.map((v, j) => `${j * step + step / 2},${y(v)}`).join(" ")} />)}
+        {labels.map((l, j) => <rect key={l} x={j * step} y={0} width={step} height={H} fill="transparent" onMouseEnter={() => setHover(j)} />)}
+      </svg>
+      <div className="mt-1 flex text-[11px] text-slate-500">{labels.map((l) => <span key={l} className="flex-1 truncate text-center">{l}</span>)}</div>
+    </figure>
+  );
+}
+export function Donut({ data, format = plain, center }: { data: { label: string; value: number }[]; format?: Fmt; center?: string }) {
+  const total = data.reduce((t, d) => t + d.value, 0);
+  if (!total) return <Empty title="No data" />;
+  let offset = 25;
+  return (
+    <div className="flex flex-wrap items-center gap-5">
+      <svg viewBox="0 0 42 42" className="h-36 w-36" role="img" aria-label={data.map((d) => `${d.label} ${format(d.value)}`).join(", ")}>
+        {data.map((d, i) => {
+          const pct = (d.value / total) * 100, dash = offset; offset -= pct;
+          return <circle key={d.label} cx={21} cy={21} r={15.915} fill="none" stroke={COLORS[i % COLORS.length]} strokeWidth={5} strokeDasharray={`${pct} ${100 - pct}`} strokeDashoffset={dash}><title>{`${d.label}: ${format(d.value)}`}</title></circle>;
+        })}
+        <text x={21} y={22.5} textAnchor="middle" fontSize={5} fontWeight={600} fill="#17211d">{center ?? format(total)}</text>
+      </svg>
+      <ul className="min-w-36 flex-1 space-y-1.5 text-xs">
+        {data.map((d, i) => <li key={d.label} className="flex items-center gap-2"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: COLORS[i % COLORS.length] }} /><span className="flex-1">{d.label}</span><b className="tabular-nums">{format(d.value)}</b></li>)}
+      </ul>
+    </div>
+  );
+}
+export function Bars({ data, format = plain, funnel }: { data: { label: string; value: number }[]; format?: Fmt; funnel?: boolean }) {
+  if (!data.length) return <Empty title="No data" />;
+  const max = Math.max(1, ...data.map((d) => d.value));
+  return (
+    <ul className="space-y-2.5">
+      {data.map((d) => (
+        <li key={d.label}>
+          <div className="mb-1 flex justify-between gap-2 text-xs"><span className="truncate">{d.label}</span><span className="font-semibold tabular-nums">{format(d.value)}{funnel && data[0].value > 0 && <span className="ml-1.5 font-normal text-slate-500">{Math.round((d.value / data[0].value) * 100)}%</span>}</span></div>
+          <div className={cn("h-2.5 rounded-full bg-slate-100", funnel && "flex h-6 justify-center rounded-md bg-transparent")}><div className={cn("h-full rounded-full bg-brand-600", funnel && "rounded-md")} style={{ width: `${(d.value / max) * 100}%` }} /></div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+export const Meter = ({ label, value, max, unit = "" }: { label: string; value: number; max: number; unit?: string }) => {
+  const pct = Math.min(100, Math.round((value / max) * 100));
+  return (
+    <div>
+      <div className="mb-1 flex justify-between text-xs"><span>{label}</span><span className="tabular-nums text-slate-500">{value} / {max} {unit}</span></div>
+      <div className="h-2 rounded-full bg-slate-100" role="meter" aria-label={label} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><div className={cn("h-full rounded-full", pct > 85 ? "bg-red-500" : pct > 65 ? "bg-amber-500" : "bg-brand-600")} style={{ width: `${pct}%` }} /></div>
+    </div>
+  );
+};
+
+
+===== src\components\data-table.tsx =====
+"use client";
+import { useMemo, useState, type ReactNode } from "react";
+import { LuArrowUp, LuArrowDown, LuSearch, LuDownload } from "react-icons/lu";
+import { Button, Empty } from "./ui";
+import { inputClass } from "./form";
+import { download, toCsv } from "@/utils/format";
+
+export interface Column<T> { key: string; label: string; value?: (r: T) => string | number; render?: (r: T) => ReactNode; filter?: boolean; right?: boolean }
+
+export function DataTable<T extends { id: string }>({ rows, columns, onRow, actions, exportName, pageSize = 10, toolbar }: {
+  rows: T[]; columns: Column<T>[]; onRow?: (r: T) => void; actions?: (r: T) => ReactNode; exportName?: string; pageSize?: number; toolbar?: ReactNode;
+}) {
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
+  const [page, setPage] = useState(0);
+  const val = (r: T, c: Column<T>) => (c.value ? c.value(r) : ((r as Record<string, unknown>)[c.key] as string | number) ?? "");
+
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    let out = rows.filter((r) => (!q || columns.some((c) => String(val(r, c)).toLowerCase().includes(q)))
+      && columns.every((c) => !filters[c.key] || String(val(r, c)) === filters[c.key]));
+    const col = columns.find((c) => c.key === sort?.key);
+    if (col && sort) out = [...out].sort((a, b) => {
+      const x = val(a, col), y = val(b, col);
+      return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * sort.dir;
+    });
+    return out;
+  }, [rows, columns, query, filters, sort]);
+
+  const pages = Math.max(1, Math.ceil(shown.length / pageSize));
+  const current = Math.min(page, pages - 1);
+  const slice = shown.slice(current * pageSize, (current + 1) * pageSize);
+
+  return (
+    <div className="rounded-xl border border-line bg-white shadow-sm">
+      <div className="no-print flex flex-wrap items-center gap-2 border-b border-line p-3">
+        <div className="relative min-w-44 flex-1 sm:max-w-xs">
+          <LuSearch className="absolute left-3 top-2.5 text-slate-400" />
+          <input aria-label="Search table" placeholder="Search…" value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} className={`${inputClass} pl-9`} />
+        </div>
+        {columns.filter((c) => c.filter).map((c) => (
+          <select key={c.key} aria-label={`Filter by ${c.label}`} value={filters[c.key] ?? ""} onChange={(e) => { setFilters((f) => ({ ...f, [c.key]: e.target.value })); setPage(0); }} className={`${inputClass} !w-auto`}>
+            <option value="">{c.label}: All</option>
+            {[...new Set(rows.map((r) => String(val(r, c))))].filter(Boolean).sort().map((o) => <option key={o}>{o}</option>)}
+          </select>
+        ))}
+        <div className="ml-auto flex gap-2">
+          {toolbar}
+          {exportName && <Button variant="outline" onClick={() => download(`${exportName}.csv`, toCsv(shown.map((r) => Object.fromEntries(columns.map((c) => [c.label, val(r, c)])))))} disabled={!shown.length}><LuDownload />Export CSV</Button>}
+        </div>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50 text-xs text-slate-500">
+            <tr>
+              {columns.map((c) => (
+                <th key={c.key} className={`whitespace-nowrap px-4 py-2.5 font-medium ${c.right ? "text-right" : "text-left"}`} aria-sort={sort?.key === c.key ? (sort.dir === 1 ? "ascending" : "descending") : "none"}>
+                  <button type="button" className="inline-flex items-center gap-1" onClick={() => setSort((s) => ({ key: c.key, dir: s?.key === c.key && s.dir === 1 ? -1 : 1 }))}>
+                    {c.label}{sort?.key === c.key && (sort.dir === 1 ? <LuArrowUp /> : <LuArrowDown />)}
+                  </button>
+                </th>
+              ))}
+              {actions && <th className="px-4 py-2.5 text-right font-medium">Actions</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {slice.map((r) => (
+              <tr key={r.id} className={`border-t border-line ${onRow ? "cursor-pointer hover:bg-brand-50/60" : ""}`} onClick={() => onRow?.(r)} tabIndex={onRow ? 0 : undefined} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && onRow?.(r)}>
+                {columns.map((c) => <td key={c.key} className={`whitespace-nowrap px-4 py-3 ${c.right ? "text-right tabular-nums" : ""}`}>{c.render ? c.render(r) : val(r, c)}</td>)}
+                {actions && <td className="whitespace-nowrap px-4 py-2 text-right" onClick={(e) => e.stopPropagation()}><div className="inline-flex gap-1">{actions(r)}</div></td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!slice.length && <Empty title="No matching records" hint="Change the search or filters." />}
+      <div className="no-print flex items-center justify-between border-t border-line px-4 py-2.5 text-xs text-slate-500">
+        <span>{shown.length} record{shown.length === 1 ? "" : "s"}</span>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" disabled={current === 0} onClick={() => setPage(current - 1)}>Previous</Button>
+          <span>Page {current + 1} of {pages}</span>
+          <Button variant="outline" size="sm" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>Next</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
+===== src\components\form.tsx =====
+"use client";
+import { useState, type FormEvent } from "react";
+import { z } from "zod";
+import { Button, cn } from "./ui";
+
+export interface Field {
+  name: string; label: string; type?: "text" | "email" | "tel" | "number" | "date" | "time" | "select" | "textarea" | "password";
+  options?: readonly string[]; optional?: boolean; full?: boolean; schema?: z.ZodTypeAny;
+}
+function schemaFor(f: Field): z.ZodTypeAny {
+  if (f.schema) return f.schema;
+  const req = `${f.label} is required`;
+  if (f.type === "number") {
+    const n = z.coerce.number({ invalid_type_error: `${f.label} must be a number` }).min(0, `${f.label} cannot be negative`);
+    return f.optional ? n : z.string().min(1, req).pipe(n);
+  }
+  let s: z.ZodTypeAny = z.string().trim().min(1, req).max(f.type === "textarea" ? 2000 : 200, `${f.label} is too long`);
+  if (f.type === "email") s = z.string().trim().email("Enter a valid email address");
+  if (f.type === "tel") s = z.string().trim().regex(/^[6-9]\d{9}$/, "Enter a 10-digit Indian mobile number");
+  return f.optional ? z.union([z.literal(""), s]) : s;
+}
+export const inputClass = "h-9 w-full rounded-lg border border-line bg-white px-3 text-sm placeholder:text-slate-400 focus:border-brand-600";
+
+/** Zod-validated form generated from field definitions. Returns coerced values. */
+export function Form({ fields, initial = {}, submit = "Save", onSubmit, onCancel, check, resetOnSubmit }: {
+  fields: Field[]; initial?: object; submit?: string; onSubmit: (v: any) => void; onCancel?: () => void;
+  check?: (v: any) => Record<string, string>; resetOnSubmit?: boolean;
+}) {
+  const start = () => Object.fromEntries(fields.map((f) => [f.name, String((initial as Record<string, unknown>)[f.name] ?? "")]));
+  const [values, setValues] = useState<Record<string, string>>(start);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const handle = (e: FormEvent) => {
+    e.preventDefault();
+    const result = z.object(Object.fromEntries(fields.map((f) => [f.name, schemaFor(f)]))).safeParse(values);
+    if (!result.success) return setErrors(Object.fromEntries(result.error.issues.map((i) => [String(i.path[0]), i.message])));
+    const extra = check?.(result.data) ?? {};
+    setErrors(extra);
+    if (Object.keys(extra).length) return;
+    onSubmit(result.data);
+    if (resetOnSubmit) setValues(start());
+  };
+  return (
+    <form noValidate onSubmit={handle} className="grid gap-3 sm:grid-cols-2">
+      {fields.map((f) => {
+        const props = {
+          id: f.name, name: f.name, value: values[f.name] ?? "", "aria-invalid": !!errors[f.name],
+          onChange: (e: { target: { value: string } }) => setValues((v) => ({ ...v, [f.name]: e.target.value })),
+          className: cn(inputClass, errors[f.name] && "border-red-500", f.type === "textarea" && "h-20 py-2"),
+        };
+        return (
+          <div key={f.name} className={cn(f.full || f.type === "textarea" ? "sm:col-span-2" : "")}>
+            <label htmlFor={f.name} className="mb-1 block text-xs font-medium text-slate-600">{f.label}{!f.optional && <span className="text-red-500"> *</span>}</label>
+            {f.type === "select" ? (
+              <select {...props}><option value="">Select…</option>{f.options?.map((o) => <option key={o}>{o}</option>)}</select>
+            ) : f.type === "textarea" ? <textarea {...props} /> : <input {...props} type={f.type ?? "text"} />}
+            {errors[f.name] && <p role="alert" className="mt-1 text-xs text-red-600">{errors[f.name]}</p>}
+          </div>
+        );
+      })}
+      <div className="mt-2 flex justify-end gap-2 sm:col-span-2">
+        {onCancel && <Button variant="outline" onClick={onCancel}>Cancel</Button>}
+        <Button type="submit">{submit}</Button>
+      </div>
+    </form>
+  );
+}
+
+
+===== src\components\ui.tsx =====
+"use client";
+import { useEffect, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { clsx, type ClassValue } from "clsx";
+import { twMerge } from "tailwind-merge";
+import { LuX, LuInbox, LuTrendingUp, LuTrendingDown } from "react-icons/lu";
+
+export const cn = (...c: ClassValue[]) => twMerge(clsx(c));
+
+const variants = {
+  primary: "bg-brand-700 text-white hover:bg-brand-800",
+  outline: "border border-line bg-white text-ink hover:bg-brand-50",
+  ghost: "text-ink hover:bg-brand-50",
+  danger: "bg-red-600 text-white hover:bg-red-700",
+};
+export function Button({ variant = "primary", size = "md", className, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: keyof typeof variants; size?: "sm" | "md" }) {
+  return <button type="button" {...p} className={cn("inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors disabled:opacity-50", size === "sm" ? "h-8 px-2.5 text-xs" : "h-9 px-3.5 text-sm", variants[variant], className)} />;
+}
+export const Card = ({ title, action, children, className }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) => (
+  <section className={cn("min-w-0 rounded-xl border border-line bg-white p-4 shadow-sm sm:p-5", className)}>
+    {(title || action) && <header className="mb-4 flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">{title}</h2>{action}</header>}
+    {children}
+  </section>
+);
+const tones: Record<string, string> = {
+  green: "bg-brand-50 text-brand-800 ring-brand-200", amber: "bg-amber-50 text-amber-800 ring-amber-200", red: "bg-red-50 text-red-700 ring-red-200",
+  blue: "bg-sky-50 text-sky-800 ring-sky-200", grey: "bg-slate-100 text-slate-700 ring-slate-200",
+};
+const toneOf = (s: string) =>
+  /^(active|paid|completed|converted|done|resolved|started|yes)$/i.test(s) ? "green"
+  : /^(trial|partial|pending|pending decision|waiting|medium|due|in progress|invited|quoted|proposed|unpaid)$/i.test(s) ? "amber"
+  : /^(expired|overdue|lost|cancelled|no-show|high|suspended|disabled)$/i.test(s) ? "red"
+  : /^(new|open|scheduled|checked-in|contacted|consultation|interested)$/i.test(s) ? "blue" : "grey";
+export const Badge = ({ children, tone }: { children: string; tone?: string }) => <span className={cn("inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset", tones[tone ?? toneOf(children)])}>{children}</span>;
+export const Avatar = ({ name, size = "h-8 w-8" }: { name: string; size?: string }) => <span aria-hidden className={cn("inline-flex shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-semibold text-brand-800", size)}>{name.replace("Dr. ", "").split(" ").map((w) => w[0]).slice(0, 2).join("")}</span>;
+
+export const PageHeader = ({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) => (
+  <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+    <div><h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{title}</h1>{description && <p className="mt-1 text-sm text-slate-500">{description}</p>}</div>
+    {actions && <div className="no-print flex flex-wrap gap-2">{actions}</div>}
+  </div>
+);
+export function Stat({ label, value, hint, delta, icon }: { label: string; value: ReactNode; hint?: string; delta?: number; icon?: ReactNode }) {
+  return (
+    <div className="rounded-xl border border-line bg-white p-4 shadow-sm">
+      <div className="flex items-center justify-between gap-2 text-slate-500"><span className="text-xs font-medium">{label}</span>{icon && <span className="rounded-md bg-brand-50 p-1.5 text-brand-700">{icon}</span>}</div>
+      <div className="mt-2 text-2xl font-semibold tabular-nums tracking-tight">{value}</div>
+      {delta !== undefined && <div className={cn("mt-1 flex items-center gap-1 text-xs", delta >= 0 ? "text-brand-700" : "text-red-600")}>{delta >= 0 ? <LuTrendingUp /> : <LuTrendingDown />}{Math.abs(delta)}% vs last month</div>}
+      {hint && <div className="mt-1 text-xs text-slate-500">{hint}</div>}
+    </div>
+  );
+}
+export const Stats = ({ children }: { children: ReactNode }) => <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{children}</div>;
+
+export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: readonly T[]; value: T; onChange: (t: T) => void }) {
+  return (
+    <div role="tablist" className="mb-4 flex gap-1 overflow-x-auto border-b border-line">
+      {tabs.map((t) => <button key={t} type="button" role="tab" aria-selected={t === value} onClick={() => onChange(t)} className={cn("-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium", t === value ? "border-brand-700 text-brand-800" : "border-transparent text-slate-500 hover:text-ink")}>{t}</button>)}
+    </div>
+  );
+}
+export function Modal({ open, title, onClose, children, drawer }: { open: boolean; title: string; onClose: () => void; children: ReactNode; drawer?: boolean }) {
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [open, onClose]);
+  if (!open) return null;
+  return (
+    <div className={cn("fixed inset-0 z-50 flex bg-slate-900/40", drawer ? "justify-end" : "items-center justify-center p-4")} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-modal="true" aria-label={title} className={cn("flex flex-col bg-white shadow-2xl", drawer ? "h-full w-full max-w-lg" : "max-h-[90vh] w-full max-w-xl rounded-xl")}>
+        <header className="flex items-center justify-between border-b border-line px-5 py-3"><h2 className="font-semibold">{title}</h2><Button variant="ghost" size="sm" onClick={onClose} aria-label="Close"><LuX /></Button></header>
+        <div className="overflow-y-auto p-5">{children}</div>
+      </div>
+    </div>
+  );
+}
+export function Confirm({ open, title, message, onConfirm, onClose }: { open: boolean; title: string; message: string; onConfirm: () => void; onClose: () => void }) {
+  return (
+    <Modal open={open} title={title} onClose={onClose}>
+      <p className="text-sm text-slate-600">{message}</p>
+      <div className="mt-5 flex justify-end gap-2"><Button variant="outline" onClick={onClose}>Keep as is</Button><Button variant="danger" onClick={() => { onConfirm(); onClose(); }}>Confirm</Button></div>
+    </Modal>
+  );
+}
+export const Empty = ({ title = "Nothing here yet", hint, action }: { title?: string; hint?: string; action?: ReactNode }) => (
+  <div className="flex flex-col items-center gap-2 py-10 text-center"><LuInbox className="h-8 w-8 text-slate-300" /><p className="text-sm font-medium">{title}</p>{hint && <p className="text-xs text-slate-500">{hint}</p>}{action}</div>
+);
+export const Skeleton = () => <div className="space-y-3" aria-busy="true">{[40, 100, 100, 70].map((w, i) => <div key={i} className="h-10 animate-pulse rounded-lg bg-slate-200/70" style={{ width: `${w}%` }} />)}</div>;
+export const Toggle = ({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) => (
+  <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)} className={cn("relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40", checked ? "bg-brand-600" : "bg-slate-300")}>
+    <span className={cn("absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all", checked ? "left-[18px]" : "left-0.5")} />
+  </button>
+);
+export const Details = ({ items }: { items: [string, ReactNode][] }) => <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">{items.map(([k, v]) => <div key={k} className="min-w-0"><dt className="text-xs text-slate-500">{k}</dt><dd className="break-words font-medium">{v || "—"}</dd></div>)}</dl>;
+
+
+===== src\data\demo.ts =====
+// Centralised, deterministic, entirely fictional demo data. No real patient information.
+import type { DB, Lead, Case, Invoice, Payment, LeadStatus, ApptStatus } from "@/types";
+import { addDays, TODAY } from "@/utils/format";
+
+const pick = <T,>(a: readonly T[], i: number): T => a[((i % a.length) + a.length) % a.length];
+const day = (n: number) => addDays(TODAY, n);
+
+export const BRANCHES = ["Andheri", "Pune Central", "Baner", "Nashik"];
+export const SOURCES = ["Website", "Google Ads", "Facebook", "Walk-in", "Doctor Referral", "Patient Referral", "Phone Call", "Health Camp"];
+export const SERVICES = [
+  ["IVF Cycle", "Fertility", 165000], ["IUI Procedure", "Fertility", 18000], ["Cataract Surgery", "Ophthalmology", 42000],
+  ["LASIK", "Ophthalmology", 68000], ["Dental Implant", "Dental", 38000], ["Root Canal", "Dental", 9000],
+  ["Laser Skin Treatment", "Dermatology", 24000], ["Full Body Check-up", "Diagnostics", 6500],
+] as const;
+export const DOCTORS = ["Dr. Meera Kulkarni", "Dr. Arjun Rao", "Dr. Sana Sheikh", "Dr. Vivek Menon"];
+export const COUNSELLORS = ["Priya Nair", "Rohit Deshmukh", "Farah Khan", "Karan Joshi"];
+export const LOST_REASONS = ["Price concern", "Chose another provider", "No response", "Postponed", "Distance"];
+const FIRST = ["Aarav", "Isha", "Kabir", "Diya", "Vihaan", "Anaya", "Reyansh", "Myra", "Advait", "Saanvi", "Ishaan", "Kiara", "Dhruv", "Tara", "Nikhil", "Pooja"];
+const LAST = ["Demo", "Sample", "Testwala", "Example", "Mock"];
+
+export function seed(): DB {
+  const statuses: LeadStatus[] = ["New", "Contacted", "Consultation", "Quoted", "Pending Decision", "Converted", "Converted", "Lost", "Contacted", "New", "Converted"];
+  const leads: Lead[] = Array.from({ length: 64 }, (_, i) => {
+    const s = pick(SERVICES, i * 3 + Math.floor(i / 8));
+    const status = pick(statuses, i);
+    const name = `${pick(FIRST, i)} ${pick(LAST, Math.floor(i / 3))}`;
+    return {
+      id: `LD-${1001 + i}`, name, phone: `90000${String(10000 + i * 37).slice(-5)}`, email: `${name.split(" ")[0].toLowerCase()}${i}@example.com`,
+      source: pick(SOURCES, i * 5 + 1), service: s[0], counsellor: pick(COUNSELLORS, i), branch: pick(BRANCHES, i + Math.floor(i / 5)),
+      status, priority: pick(["High", "Medium", "Low", "Medium"] as const, i), value: s[2],
+      nextFollowup: status === "Converted" || status === "Lost" ? "" : day((i % 11) - 4),
+      notes: "Demo enquiry.", created: day(-((i * 17) % 175)), lostReason: status === "Lost" ? pick(LOST_REASONS, i) : undefined,
+    };
+  });
+
+  const stageOf: Partial<Record<LeadStatus, Case["stage"]>> = { Contacted: "Interested", Consultation: "Consultation", Quoted: "Proposed", "Pending Decision": "Pending Decision", Converted: "Started", Lost: "Lost" };
+  const cases: Case[] = leads.filter((l) => stageOf[l.status]).map((l, i) => {
+    const stage = l.status === "Converted" && i % 2 ? "Completed" : stageOf[l.status]!;
+    return {
+      id: `TC-${501 + i}`, leadId: l.id, patient: l.name, service: l.service, branch: l.branch, counsellor: l.counsellor,
+      doctor: pick(DOCTORS, i), stage, consultation: stage === "Interested" ? "Pending" : "Done", estimated: l.value,
+      quoted: ["Interested", "Consultation"].includes(stage) ? 0 : Math.round(l.value * 0.95), lostReason: l.lostReason ?? "", updated: day(-(i % 20)),
+    };
+  });
+
+  const invoices: Invoice[] = []; const payments: Payment[] = [];
+  leads.filter((l) => l.status === "Converted").forEach((l, i) => {
+    const date = day(-((i * 11) % 160) - 2);
+    const inv: Invoice = { id: `INV-2026-${String(101 + i)}`, patient: l.name, leadId: l.id, service: l.service, branch: l.branch, date, due: addDays(date, 15), amount: l.value, discount: i % 4 === 0 ? Math.round(l.value * 0.05) : 0, taxRate: 0 };
+    invoices.push(inv);
+    const total = inv.amount - inv.discount;
+    const share = [1, 0.5, 1, 0.3, 0, 1][i % 6];
+    if (share) {
+      const late = i % 3 === 1;
+      const paid = addDays(date, late ? 24 : 3);
+      payments.push({ id: `PAY-${9001 + payments.length}`, invoiceId: inv.id, date: paid > TODAY ? TODAY : paid, amount: Math.round(total * share), method: pick(["UPI", "Card", "Cash", "Bank Transfer"], i), reference: `DEMO${4400 + i}`, kind: "Payment" });
+    }
+  });
+
+  const apptStatus: ApptStatus[] = ["Completed", "Completed", "No-show", "Completed", "Cancelled"];
+  const appointments = Array.from({ length: 90 }, (_, i) => {
+    const offset = (i % 30) - 14;
+    const l = leads[(i * 7) % leads.length];
+    return {
+      id: `AP-${3001 + i}`, patient: l.name, doctor: pick(DOCTORS, i + Math.floor(i / 7)), department: SERVICES.find((s) => s[0] === l.service)![1] as string,
+      branch: l.branch, date: day(offset), time: `${String(9 + ((i * 3) % 9)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`,
+      type: pick(["Consultation", "Review", "Procedure"], i), status: offset < 0 ? pick(apptStatus, i) : offset === 0 && i % 2 ? ("Checked-in" as const) : ("Scheduled" as const),
+    };
+  });
+
+  const followups = leads.filter((l) => l.nextFollowup).map((l, i) => ({
+    id: `FU-${7001 + i}`, leadId: l.id, patient: l.name, staff: l.counsellor, branch: l.branch, date: l.nextFollowup,
+    time: `${10 + (i % 8)}:00`, channel: pick(["Call", "WhatsApp", "Email", "Visit"], i), status: "Open" as const, outcome: "", notes: "Discuss next step.",
+  }));
+  const history = leads.slice(0, 24).map((l, i) => ({
+    id: `FU-${6001 + i}`, leadId: l.id, patient: l.name, staff: l.counsellor, branch: l.branch, date: day(-3 - (i % 20)), time: "11:00",
+    channel: "Call", status: "Done" as const, outcome: pick(["Interested", "Call back later", "No answer", "Appointment booked"], i), notes: "",
+  }));
+
+  const orgNames = [["Nova Fertility Demo", "IVF Centre", "Mumbai"], ["Sunrise Eye Demo", "Eye Hospital", "Pune"], ["SmileCraft Demo", "Dental Clinic", "Nagpur"], ["DermaGlow Demo", "Skin Clinic", "Surat"], ["Lifeline Demo Hospital", "Hospital", "Indore"], ["PrecisionLab Demo", "Diagnostic Centre", "Jaipur"], ["Aarogya Demo Care", "Hospital", "Nashik"], ["Vision Plus Demo", "Eye Hospital", "Kochi"], ["Cradle IVF Demo", "IVF Centre", "Hyderabad"], ["PearlDent Demo", "Dental Clinic", "Bhopal"], ["ClearSkin Demo", "Skin Clinic", "Delhi"], ["ScanPoint Demo", "Diagnostic Centre", "Chennai"]];
+  const plans = [
+    { id: "PL-1", name: "Starter", price: 2999, users: 5, branches: 1, storageGb: 5, features: "Leads, Follow-ups, Appointments" },
+    { id: "PL-2", name: "Growth", price: 7999, users: 25, branches: 5, storageGb: 50, features: "Starter + Invoicing, Revenue Intelligence" },
+    { id: "PL-3", name: "Enterprise", price: 19999, users: 200, branches: 50, storageGb: 500, features: "Growth + Advanced Reports, Priority Support" },
+  ];
+  const orgs = orgNames.map(([name, type, city], i) => {
+    const plan = pick(plans, i * 2 + 1);
+    const status = pick(["Active", "Active", "Active", "Trial", "Active", "Expired"] as const, i);
+    return { id: `ORG-${101 + i}`, name, type, city, plan: plan.name, status, users: 4 + ((i * 7) % 30), branches: 1 + (i % 4), mrr: status === "Active" ? plan.price : 0, storageGb: Math.round(plan.storageGb * (0.2 + (i % 5) * 0.17)), joined: day(-((i * 29) % 330) - 3), owner: `Owner ${i + 1}`, email: `owner${i + 1}@example.com` };
+  });
+  const subPayments = orgs.flatMap((o, i) => [0, 1, 2].map((m) => ({
+    id: `SP-${2001 + i * 3 + m}`, org: o.name, plan: o.plan, amount: plans.find((p) => p.name === o.plan)!.price, date: day(-m * 30 - (i % 9) - 1), due: day(-m * 30 + 6 - (i % 9)),
+    status: m === 0 && o.status === "Expired" ? ("Overdue" as const) : m === 0 && o.status === "Trial" ? ("Due" as const) : m === 2 && i === 4 ? ("Refunded" as const) : ("Paid" as const), method: pick(["UPI", "Card", "Bank Transfer"], i),
+  })));
+
+  const staffRoles = ["Organisation Owner", "Clinic Admin", "Branch Manager", "Receptionist", "Doctor", "Finance Staff"];
+  const staff = [...staffRoles.map((role, i) => ({ role, name: ["Anil Mehta", "Sunita Iyer", "Deepak Shah", "Neha Patil", DOCTORS[0], "Manoj Gupta"][i] })), ...COUNSELLORS.map((name) => ({ name, role: "Counsellor" })), ...DOCTORS.slice(1).map((name) => ({ name, role: "Doctor" }))].map((s, i) => ({
+    id: `ST-${i + 1}`, ...s, email: `staff${i + 1}@example.com`, branch: pick(BRANCHES, i), status: i === 11 ? ("Invited" as const) : ("Active" as const), lastActive: day(-(i % 4)),
+  }));
+
+  return {
+    orgs, plans, subPayments, leads, cases, invoices, payments, appointments, followups: [...followups, ...history], staff,
+    branches: BRANCHES.map((name, i) => ({ id: `BR-${i + 1}`, name, city: ["Mumbai", "Pune", "Pune", "Nashik"][i], phone: `80000000${i}0`, manager: ["Deepak Shah", "Sunita Iyer", "Anil Mehta", "Neha Patil"][i], status: "Active" as const })),
+    patients: leads.filter((l) => ["Consultation", "Quoted", "Pending Decision", "Converted"].includes(l.status)).map((l, i) => ({ id: `PT-${4001 + i}`, name: l.name, phone: l.phone, email: l.email, gender: i % 2 ? "Female" : "Male", age: 24 + ((i * 7) % 40), city: "Pune", branch: l.branch, registered: l.created, leadId: l.id })),
+    services: SERVICES.map(([name, department, price], i) => ({ id: `SV-${i + 1}`, name, department, price, active: "Yes" })),
+    tasks: ["Call back pending quotes", "Verify yesterday's collections", "Prepare camp enquiry list", "Confirm tomorrow's appointments", "Review lost enquiries", "Update service price list", "Follow up overdue invoices", "Onboard new receptionist"].map((title, i) => ({ id: `TK-${i + 1}`, title, assignee: pick(staff, i + 1).name, branch: pick(BRANCHES, i), due: day(i - 2), priority: pick(["High", "Medium", "Low"] as const, i), status: pick(["To do", "In progress", "To do", "Done"] as const, i) })),
+    notices: [["Follow-ups overdue", "Several enquiries are waiting past their follow-up date.", "Follow-up"], ["Today's appointments", "Check the day view before the first slot.", "Appointment"], ["Collections pending", "Some invoices have crossed the due date.", "Payment"], ["Welcome to Revenue OS", "This workspace contains demo data only.", "System"]].map(([title, body, type], i) => ({ id: `NT-${i + 1}`, title, body, type: type as "System", date: day(-i), read: i > 2 })),
+    tickets: ["Unable to invite a new user", "Invoice PDF layout question", "Need an extra branch", "Report export is slow", "Plan upgrade query", "Password reset email delay", "Calendar view feedback", "CSV import column mismatch"].map((subject, i) => ({
+      id: `SUP-${801 + i}`, subject, org: orgs[i].name, category: pick(["Access", "Billing", "Account", "Performance"], i), priority: pick(["High", "Medium", "Low"] as const, i), status: pick(["Open", "In progress", "Waiting", "Resolved"] as const, i), assignee: pick(["Support Agent A", "Support Agent B"], i), created: day(-i * 2), resolution: i % 4 === 3 ? "Guided the user through the steps." : "", messages: [{ from: orgs[i].owner, text: `${subject}. Could you help?`, date: day(-i * 2) }],
+    })),
+    audit: Array.from({ length: 30 }, (_, i) => ({ id: `AU-${i + 1}`, date: day(-Math.floor(i / 3)), actor: pick(["Platform Owner", "SaaS Admin", "Support Agent A", "Finance Admin"], i), action: pick(["Signed in", "Updated plan", "Changed role", "Exported report", "Suspended user"], i), entity: pick(orgs, i).name, ip: `192.0.2.${i + 10}` })),
+    flags: {},
+  };
+}
+
+
+===== src\data\panels.ts =====
+// Role-based navigation. Each entry: [slug, label, view key, icon key]. Empty slug = panel home.
+export type PageDef = [slug: string, label: string, view: string, icon: string];
+export interface Panel { name: string; user: string; blurb: string; area: "platform" | "org"; branch?: string; groups: Record<string, PageDef[]> }
+
+const profile: PageDef = ["profile", "Profile Settings", "profile", "user"];
+const org = {
+  leads: ["leads", "Leads", "leads", "target"] as PageDef,
+  patients: ["patients", "Patients", "patients", "users"] as PageDef,
+  followups: ["follow-ups", "Follow-ups", "followups", "phone"] as PageDef,
+  appts: ["appointments", "Appointments", "appointments", "calendar"] as PageDef,
+  tasks: ["tasks", "Tasks", "tasks", "check"] as PageDef,
+  notices: ["notifications", "Notifications", "notifications", "bell"] as PageDef,
+  reports: ["reports", "Reports", "reports", "file"] as PageDef,
+};
+
+export const PANELS: Record<string, Panel> = {
+  "super-owner": { name: "Super Owner", user: "Platform Owner", area: "platform", blurb: "Whole-platform control, revenue and security", groups: {
+    Overview: [["", "Platform Overview", "superDashboard", "grid"], ["analytics", "Platform Analytics", "platformAnalytics", "chart"], ["usage", "Usage Analytics", "usage", "activity"]],
+    Organisations: [["organisations", "Organisations", "orgs", "building"], ["organisations-new", "Add Organisation", "orgAdd", "plus"], ["organisation-details", "Organisation Details", "orgDetail", "info"], ["registrations", "Registrations", "registrations", "inbox"]],
+    Billing: [["subscriptions", "Subscriptions", "subscriptions", "repeat"], ["plans", "Subscription Plans", "plans", "layers"], ["revenue", "Platform Revenue", "platformRevenue", "rupee"], ["payments", "Payment Records", "platformPayments", "card"]],
+    People: [["admins", "Admin Management", "admins", "shield"], ["users", "User Management", "users", "users"], ["support", "Support Tickets", "tickets", "ticket"]],
+    System: [["storage", "Storage Monitoring", "storage", "database"], ["features", "Feature Access", "features", "toggle"], ["audit-logs", "Audit Logs", "audit", "list"], ["security", "Security Settings", "security", "lock"], ["configuration", "Platform Configuration", "platformConfig", "settings"], profile],
+  } },
+  "saas-admin": { name: "SaaS Admin", user: "SaaS Admin", area: "platform", blurb: "Onboarding, plans, features and usage", groups: {
+    Workspace: [["", "SaaS Overview", "saasDashboard", "grid"], ["organisations", "Organisations", "orgs", "building"], ["onboarding", "Onboarding", "onboarding", "plus"], ["subscriptions", "Subscriptions", "subscriptions", "repeat"], ["plans", "Plan Management", "plans", "layers"], ["features", "Feature Management", "features", "toggle"]],
+    Operations: [["users", "User Management", "users", "users"], ["usage", "Usage Monitoring", "usage", "activity"], ["support", "Support Management", "tickets", "ticket"], ["reports", "Reports", "platformReports", "file"], profile],
+  } },
+  support: { name: "Support Admin", user: "Support Agent A", area: "platform", blurb: "Tickets and resolutions, without patient data", groups: {
+    Desk: [["", "Support Dashboard", "supportDashboard", "grid"], ["tickets", "Support Tickets", "tickets", "ticket"], ["ticket-details", "Ticket Details", "ticketDetail", "info"], ["organisations", "Organisation Support", "orgSupport", "building"]],
+    Classification: [["categories", "Issue Categories", "categories", "layers"], ["priorities", "Ticket Priorities", "priorities", "flag"], ["status", "Ticket Status", "ticketBoard", "columns"]],
+    Insight: [["resolutions", "Resolution History", "resolutions", "check"], ["reports", "Support Reports", "supportReports", "chart"], profile],
+  } },
+  finance: { name: "Finance Admin", user: "Finance Admin", area: "platform", blurb: "Subscription collections and refunds", groups: {
+    Money: [["", "Finance Dashboard", "financeAdminDashboard", "grid"], ["platform-payments", "Platform Payments", "platformPayments", "card"], ["subscription-payments", "Subscription Payments", "subscriptionPayments", "repeat"], ["outstanding", "Outstanding", "subOutstanding", "alert"], ["history", "Payment History", "subHistory", "list"], ["refunds", "Refund Records", "refunds", "undo"]],
+    Records: [["revenue-reports", "Revenue Reports", "platformRevenue", "chart"], ["invoices", "Invoice Records", "subInvoices", "file"], ["settings", "Finance Settings", "financeSettings", "settings"]],
+  } },
+  owner: { name: "Organisation Owner", user: "Anil Mehta", area: "org", blurb: "Full view of the organisation", groups: {
+    Overview: [["", "Dashboard", "orgDashboard", "grid"], ["revenue", "Revenue Intelligence", "revenue", "rupee"], org.reports],
+    Growth: [org.leads, org.patients, org.followups, org.appts, ["services", "Services", "services", "layers"], ["conversions", "Treatment Conversions", "conversions", "columns"]],
+    Billing: [["invoices", "Invoices", "invoices", "file"], ["payments", "Payments", "payments", "card"]],
+    Team: [["staff", "Staff", "staff", "users"], ["branches", "Branches", "branches", "building"], org.tasks, org.notices],
+    Administration: [["subscription", "Subscription", "mySubscription", "repeat"], ["settings", "Organisation Settings", "orgSettings", "settings"], ["users", "User Management", "orgUsers", "shield"], ["permissions", "Permissions", "permissions", "lock"], profile],
+  } },
+  clinic: { name: "Clinic Admin", user: "Sunita Iyer", area: "org", blurb: "Daily clinic operations", groups: {
+    Operations: [["", "Clinic Dashboard", "clinicDashboard", "grid"], ["leads", "Lead Management", "leads", "target"], ["patients", "Patient Management", "patients", "users"], ["follow-ups", "Follow-up Management", "followups", "phone"], ["appointments", "Appointments", "appointments", "calendar"], ["conversions", "Service Conversion", "conversions", "columns"]],
+    Finance: [["invoices", "Invoices", "invoices", "file"], ["payments", "Payments", "payments", "card"], ["revenue", "Revenue Reports", "revenueReports", "chart"]],
+    Management: [["staff", "Staff Management", "staff", "users"], ["branches", "Branch Management", "branches", "building"], ["tasks", "Task Management", "tasks", "check"], org.notices, ["settings", "Clinic Settings", "orgSettings", "settings"]],
+  } },
+  branch: { name: "Branch Manager", user: "Deepak Shah", area: "org", branch: "Andheri", blurb: "One branch: pipeline, team and collections", groups: {
+    Branch: [["", "Branch Dashboard", "branchDashboard", "grid"], ["leads", "Branch Leads", "leads", "target"], ["patients", "Patient Overview", "patients", "users"], org.followups, org.appts],
+    Performance: [["staff-performance", "Staff Performance", "staffPerformance", "activity"], ["revenue", "Revenue Performance", "revenue", "rupee"], org.tasks, ["reports", "Branch Reports", "reports", "file"], profile],
+  } },
+  reception: { name: "Receptionist", user: "Neha Patil", area: "org", branch: "Andheri", blurb: "Front desk: enquiries, bookings, check-in", groups: {
+    "Front desk": [["", "Reception Dashboard", "receptionDashboard", "grid"], ["new-enquiry", "New Enquiry", "newEnquiry", "plus"], ["register-patient", "Patient Registration", "registerPatient", "users"], ["lead-search", "Lead Search", "leadSearch", "search"]],
+    Schedule: [["book", "Appointment Booking", "booking", "calendar"], ["calendar", "Appointment Calendar", "appointments", "calendar"], ["check-in", "Check-in", "checkin", "check"], ["follow-ups", "Follow-up Updates", "followups", "phone"], profile],
+  } },
+  counsellor: { name: "Counsellor", user: "Priya Nair", area: "org", blurb: "Assigned enquiries through to decision", groups: {
+    "My work": [["", "Counsellor Dashboard", "counsellorDashboard", "grid"], ["leads", "Assigned Leads", "leads", "target"], ["lead-details", "Lead Details", "leadDetail", "info"], org.followups, ["follow-up-calendar", "Follow-up Calendar", "followupCalendar", "calendar"], ["activities", "Counselling Activities", "activities", "activity"]],
+    Outcomes: [["conversions", "Service Conversion", "conversions", "columns"], ["pending-decisions", "Pending Decisions", "pendingDecisions", "alert"], org.tasks, ["performance", "Performance", "myPerformance", "chart"], profile],
+  } },
+  doctor: { name: "Doctor", user: "Dr. Meera Kulkarni", area: "org", blurb: "Own schedule and service workflow", groups: {
+    Schedule: [["", "Doctor Dashboard", "doctorDashboard", "grid"], ["appointments", "My Appointments", "appointments", "calendar"], ["appointment-details", "Appointment Details", "apptDetail", "info"]],
+    Patients: [["patients", "Assigned Patients", "doctorPatients", "users"], ["workflow", "Service Workflow", "doctorWorkflow", "columns"], ["history", "Appointment History", "apptHistory", "list"], profile],
+  } },
+  billing: { name: "Finance Staff", user: "Manoj Gupta", area: "org", blurb: "Invoices, payments and receipts", groups: {
+    Billing: [["", "Finance Dashboard", "billingDashboard", "grid"], ["invoices", "Invoices", "invoices", "file"], ["create-invoice", "Create Invoice", "createInvoice", "plus"], ["payments", "Payments", "payments", "card"], ["record-payment", "Record Payment", "recordPayment", "rupee"]],
+    Collections: [["outstanding", "Outstanding", "outstanding", "alert"], ["history", "Payment History", "paymentHistory", "list"], ["receipts", "Receipts", "receipts", "file"], ["reports", "Financial Reports", "financialReports", "chart"], profile],
+  } },
+};
+export const pagesOf = (key: string): PageDef[] => Object.values(PANELS[key].groups).flat();
+
+
+===== src\features\billing.tsx =====
+"use client";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useState } from "react";
+import { LuPlus, LuPrinter } from "react-icons/lu";
+import type { Invoice, Payment } from "@/types";
+import { useScope } from "@/lib/scope";
+import { useStore, newId } from "@/lib/store";
+import { BRANCHES, SERVICES } from "@/data/demo";
+import { Badge, Button, Card, Confirm, Details, Empty, Modal, PageHeader, Stat, Stats } from "@/components/ui";
+import { DataTable } from "@/components/data-table";
+import { Form } from "@/components/form";
+import { Bars } from "@/components/charts";
+import { balance, invoiceStatus, invoiceTotal, paidOn } from "@/lib/revenue";
+import { addDays, date, inr, short, sum, TODAY } from "@/utils/format";
+
+export function InvoiceForm({ onDone }: { onDone?: (id: string) => void }) {
+  const { db, branch, tenant } = useScope();
+  const { db: all, add, toast } = useStore();
+  return (
+    <Form submit="Create invoice" resetOnSubmit initial={{ date: TODAY, due: addDays(TODAY, 15), discount: 0, taxRate: 0, branch }} fields={[
+      { name: "patient", label: "Patient", type: "select", options: [...new Set(db.patients.map((p) => p.name))].sort() },
+      { name: "service", label: "Service", type: "select", options: SERVICES.map((s) => s[0]) },
+      { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : BRANCHES },
+      { name: "amount", label: "Amount (₹)", type: "number" }, { name: "discount", label: "Discount (₹)", type: "number" }, { name: "taxRate", label: "Tax rate (%)", type: "number" },
+      { name: "date", label: "Invoice date", type: "date" }, { name: "due", label: "Due date", type: "date" },
+    ]} check={(v): Record<string, string> => v.amount <= 0 ? { amount: "Amount must be above zero" } : v.discount > v.amount ? { discount: "Discount cannot exceed the amount" } : v.taxRate > 28 ? { taxRate: "Tax rate cannot exceed 28%" } : v.due < v.date ? { due: "Due date cannot precede the invoice date" } : {}}
+      onSubmit={(v) => {
+        if (tenant.includes("(new)")) return toast("This demo organisation is read-only", "error");
+        const next = Math.max(100, ...all.invoices.map((i) => Number(i.id.split("-").pop()) || 0)) + 1;
+        const id = `INV-2026-${next}`;
+        add("invoices", { ...v, id, leadId: db.patients.find((p) => p.name === v.patient)?.leadId });
+        toast(`${id} created`); onDone?.(id);
+      }} />
+  );
+}
+
+export function PaymentForm({ invoiceId, onDone }: { invoiceId?: string; onDone?: () => void }) {
+  const { db } = useScope();
+  const { add, toast } = useStore();
+  const open = db.invoices.filter((i) => balance(i, db.payments) > 0);
+  const label = (i: Invoice) => `${i.id} · ${i.patient} · due ${inr(balance(i, db.payments))}`;
+  const preset = open.find((i) => i.id === invoiceId);
+  if (!open.length) return <Empty title="Nothing to collect" hint="Every invoice is settled." />;
+  return (
+    <Form resetOnSubmit submit="Record payment" onCancel={onDone} initial={{ invoice: preset ? label(preset) : "", date: TODAY }} fields={[
+      { name: "invoice", label: "Invoice", type: "select", options: open.map(label), full: true },
+      { name: "amount", label: "Amount received (₹)", type: "number" }, { name: "method", label: "Method", type: "select", options: ["UPI", "Card", "Cash", "Bank Transfer", "Cheque"] },
+      { name: "date", label: "Payment date", type: "date" }, { name: "reference", label: "Reference", optional: true },
+    ]} check={(v): Record<string, string> => {
+      const inv = open.find((i) => label(i) === v.invoice)!;
+      return v.amount <= 0 ? { amount: "Amount must be above zero" } : v.amount > balance(inv, db.payments) ? { amount: `Only ${inr(balance(inv, db.payments))} is outstanding` } : v.date > TODAY ? { date: "Payment date cannot be in the future" } : v.date < inv.date ? { date: "Payment cannot precede the invoice" } : {};
+    }} onSubmit={(v) => {
+      const inv = open.find((i) => label(i) === v.invoice)!;
+      add("payments", { id: newId("PAY"), invoiceId: inv.id, date: v.date, amount: v.amount, method: v.method, reference: v.reference, kind: "Payment" });
+      toast(`Payment recorded against ${inv.id}`); onDone?.();
+    }} />
+  );
+}
+
+/** Printable invoice. "Print / Save as PDF" uses the browser's print dialog. */
+export function InvoiceDocument({ id }: { id: string }) {
+  const { db, tenant } = useScope();
+  const { update, toast } = useStore();
+  const [pay, setPay] = useState(false);
+  const [voiding, setVoiding] = useState(false);
+  const inv = db.invoices.find((i) => i.id === id);
+  if (!inv) return <Empty title="Invoice not found" />;
+  const history = db.payments.filter((p) => p.invoiceId === id);
+  const tax = invoiceTotal(inv) - (inv.amount - inv.discount);
+  return (
+    <>
+      <div className="no-print mb-3 flex flex-wrap justify-end gap-2">
+        <Button variant="outline" onClick={() => window.print()}><LuPrinter />Print / Save as PDF</Button>
+        {!inv.cancelled && !history.length && <Button variant="ghost" onClick={() => setVoiding(true)}>Cancel invoice</Button>}
+        {balance(inv, db.payments) > 0 && <Button onClick={() => setPay(true)}>Record payment</Button>}
+      </div>
+      <Card className="mx-auto max-w-3xl">
+        <div className="mb-5 flex flex-wrap justify-between gap-3 border-b border-line pb-4">
+          <div><p className="text-lg font-semibold text-brand-800">{tenant}</p><p className="text-xs text-slate-500">{inv.branch} branch</p></div>
+          <div className="text-right"><p className="font-semibold">{inv.id}</p><Badge>{invoiceStatus(inv, db.payments)}</Badge></div>
+        </div>
+        <Details items={[["Billed to", inv.patient], ["Invoice date", date(inv.date)], ["Service", inv.service], ["Due date", date(inv.due)]]} />
+        <dl className="ml-auto mt-6 max-w-xs space-y-1.5 text-sm">
+          {([["Amount", inv.amount], ["Discount", -inv.discount], [`Tax (${inv.taxRate}%)`, tax], ["Total", invoiceTotal(inv)], ["Paid", paidOn(inv, db.payments)], ["Outstanding", balance(inv, db.payments)]] as const).map(([k, v]) => (
+            <div key={k} className={`flex justify-between ${k === "Total" || k === "Outstanding" ? "border-t border-line pt-1.5 font-semibold" : ""}`}><dt>{k}</dt><dd className="tabular-nums">{inr(v)}</dd></div>
+          ))}
+        </dl>
+        <h3 className="mb-2 mt-6 text-sm font-semibold">Payment history</h3>
+        {history.length ? history.map((p) => <p key={p.id} className="flex justify-between border-t border-line py-2 text-sm"><span>{date(p.date)} · {p.method} · {p.id}</span><span className="tabular-nums">{p.kind === "Refund" ? "−" : ""}{inr(p.amount)}</span></p>) : <p className="text-sm text-slate-500">No payments recorded.</p>}
+      </Card>
+      <Modal open={pay} title="Record payment" onClose={() => setPay(false)}><PaymentForm invoiceId={id} onDone={() => setPay(false)} /></Modal>
+      <Confirm open={voiding} title="Cancel this invoice?" message="It will no longer count towards invoiced or outstanding revenue." onClose={() => setVoiding(false)} onConfirm={() => { update("invoices", id, { cancelled: true }); toast("Invoice cancelled"); }} />
+    </>
+  );
+}
+
+export function InvoiceTable({ rows }: { rows: Invoice[] }) {
+  const { db, href, has } = useScope();
+  const router = useRouter();
+  const slug = has("invoices")?.[0];
+  const [view, setView] = useState<string | null>(null);
+  return (
+    <>
+      <DataTable rows={rows} exportName="invoices" onRow={(i) => (slug ? router.push(href(slug, i.id)) : setView(i.id))} columns={[
+        { key: "id", label: "Invoice" }, { key: "patient", label: "Patient" }, { key: "service", label: "Service", filter: true }, { key: "branch", label: "Branch", filter: true },
+        { key: "date", label: "Date", render: (i) => date(i.date) }, { key: "due", label: "Due", render: (i) => date(i.due) },
+        { key: "total", label: "Total", right: true, value: invoiceTotal, render: (i) => inr(invoiceTotal(i)) },
+        { key: "bal", label: "Outstanding", right: true, value: (i) => balance(i, db.payments), render: (i) => inr(balance(i, db.payments)) },
+        { key: "status", label: "Status", filter: true, value: (i) => invoiceStatus(i, db.payments), render: (i) => <Badge>{invoiceStatus(i, db.payments)}</Badge> },
+      ]} />
+      <Modal drawer open={!!view} title="Invoice" onClose={() => setView(null)}>{view && <InvoiceDocument id={view} />}</Modal>
+    </>
+  );
+}
+
+export function Invoices({ id }: { id?: string }) {
+  const { db, href, has } = useScope();
+  const [creating, setCreating] = useState(false);
+  const slug = has("invoices")?.[0] ?? "invoices";
+  if (id) return <><PageHeader title={`Invoice ${id}`} actions={<Link href={href(slug)} className="inline-flex h-9 items-center rounded-lg border border-line bg-white px-3 text-sm">All invoices</Link>} /><InvoiceDocument id={id} /></>;
+  return (
+    <>
+      <PageHeader title="Invoices" actions={<Button onClick={() => setCreating(true)}><LuPlus />Create invoice</Button>} />
+      <InvoiceTable rows={db.invoices} />
+      <Modal drawer open={creating} title="Create invoice" onClose={() => setCreating(false)}><InvoiceForm onDone={() => setCreating(false)} /></Modal>
+    </>
+  );
+}
+export function CreateInvoice() {
+  const { href } = useScope();
+  const router = useRouter();
+  return <><PageHeader title="Create invoice" description="Invoice numbers are assigned automatically." /><Card className="max-w-3xl"><InvoiceForm onDone={(id) => router.push(href("invoices", id))} /></Card></>;
+}
+export const RecordPayment = () => <><PageHeader title="Record payment" description="Partial payments are supported." /><Card className="max-w-3xl"><PaymentForm /></Card></>;
+
+export function PaymentTable({ rows }: { rows: Payment[] }) {
+  const { db } = useScope();
+  return <DataTable rows={rows} exportName="payments" columns={[
+    { key: "id", label: "Payment" }, { key: "date", label: "Date", render: (p) => date(p.date) }, { key: "invoiceId", label: "Invoice" },
+    { key: "patient", label: "Patient", value: (p) => db.invoices.find((i) => i.id === p.invoiceId)?.patient ?? "" },
+    { key: "method", label: "Method", filter: true }, { key: "reference", label: "Reference" }, { key: "kind", label: "Type", filter: true },
+    { key: "amount", label: "Amount", right: true, render: (p) => inr(p.amount) },
+  ]} />;
+}
+export function Payments({ history }: { history?: boolean }) {
+  const { db } = useScope();
+  const [open, setOpen] = useState(false);
+  const rows = [...db.payments].sort((a, b) => b.date.localeCompare(a.date));
+  const today = rows.filter((p) => p.date === TODAY && p.kind === "Payment");
+  return (
+    <>
+      <PageHeader title={history ? "Payment history" : "Payments"} actions={!history && <Button onClick={() => setOpen(true)}><LuPlus />Record payment</Button>} />
+      {!history && <Stats><Stat label="Collected today" value={short(sum(today, (p) => p.amount))} /><Stat label="This month" value={short(sum(rows.filter((p) => p.date.startsWith(TODAY.slice(0, 7))), (p) => p.amount))} /><Stat label="Payments" value={rows.length} /><Stat label="Average payment" value={short(rows.length ? Math.round(sum(rows, (p) => p.amount) / rows.length) : 0)} /></Stats>}
+      <PaymentTable rows={rows} />
+      <Modal open={open} title="Record payment" onClose={() => setOpen(false)}><PaymentForm onDone={() => setOpen(false)} /></Modal>
+    </>
+  );
+}
+
+export function Outstanding() {
+  const { db } = useScope();
+  const { toast } = useStore();
+  const due = db.invoices.filter((i) => balance(i, db.payments) > 0);
+  const age = (i: Invoice) => Math.floor((Date.parse(TODAY) - Date.parse(i.due)) / 86400000);
+  const bucket = (lo: number, hi: number) => sum(due.filter((i) => age(i) >= lo && age(i) <= hi), (i) => balance(i, db.payments));
+  return (
+    <>
+      <PageHeader title="Outstanding payments" description="Ageing is measured from each invoice's due date." actions={<Button variant="outline" onClick={() => toast("Reminder preview only: message delivery arrives with the backend")} disabled={!due.length}>Preview reminders</Button>} />
+      <Card title="Ageing" className="mb-4"><Bars format={inr} data={[{ label: "Not yet due", value: bucket(-9999, 0) }, { label: "1–30 days", value: bucket(1, 30) }, { label: "31–60 days", value: bucket(31, 60) }, { label: "61–90 days", value: bucket(61, 90) }, { label: "Over 90 days", value: bucket(91, 9999) }]} /></Card>
+      <InvoiceTable rows={due} />
+    </>
+  );
+}
+
+export function Receipts() {
+  const { db, tenant } = useScope();
+  const [id, setId] = useState<string | null>(null);
+  const p = db.payments.find((x) => x.id === id);
+  const inv = db.invoices.find((i) => i.id === p?.invoiceId);
+  return (
+    <>
+      <PageHeader title="Receipts" description="Select a payment to view and print its receipt." />
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {db.payments.slice(0, 40).map((x) => <button type="button" key={x.id} onClick={() => setId(x.id)} className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-left hover:border-brand-600"><span className="text-xs text-slate-500">{x.id.replace("PAY", "RCPT")}</span><b className="block text-lg tabular-nums">{inr(x.amount)}</b><span className="text-xs">{date(x.date)} · {x.method}</span></button>)}
+      </div>
+      {!db.payments.length && <Empty title="No receipts yet" />}
+      <Modal open={!!p} title="Receipt" onClose={() => setId(null)}>
+        {p && inv && <><div className="space-y-4"><p className="text-center"><b className="block text-brand-800">{tenant}</b><span className="text-3xl font-semibold tabular-nums">{inr(p.amount)}</span></p>
+          <Details items={[["Receipt", p.id.replace("PAY", "RCPT")], ["Date", date(p.date)], ["Received from", inv.patient], ["Method", p.method], ["Against invoice", inv.id], ["Reference", p.reference]]} /></div>
+          <div className="no-print mt-4 flex justify-end"><Button onClick={() => window.print()}><LuPrinter />Print</Button></div></>}
+      </Modal>
+    </>
+  );
+}
+
+
+===== src\features\leads.tsx =====
+"use client";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useRef, useState } from "react";
+import { LuPlus, LuUpload, LuPencil, LuPhone, LuTriangleAlert } from "react-icons/lu";
+import type { Lead, LeadStatus, Patient } from "@/types";
+import { useScope } from "@/lib/scope";
+import { useStore, newId } from "@/lib/store";
+import { BRANCHES, COUNSELLORS, LOST_REASONS, SERVICES, SOURCES } from "@/data/demo";
+import { Badge, Button, Card, Details, Empty, Modal, PageHeader, Avatar } from "@/components/ui";
+import { DataTable } from "@/components/data-table";
+import { Form, inputClass, type Field } from "@/components/form";
+import { date, inr, parseCsv, TODAY } from "@/utils/format";
+
+export const STATUSES: LeadStatus[] = ["New", "Contacted", "Consultation", "Quoted", "Pending Decision", "Converted", "Lost"];
+export const phoneKey = (p: string) => p.replace(/\D/g, "").slice(-10);
+
+export function useLeadForm() {
+  const { db: all, add } = useStore();
+  const { branch, me, panel, tenant } = useScope();
+  const fields: Field[] = [
+    { name: "name", label: "Patient name" }, { name: "phone", label: "Phone", type: "tel" }, { name: "email", label: "Email", type: "email", optional: true },
+    { name: "source", label: "Lead source", type: "select", options: SOURCES }, { name: "service", label: "Interested service", type: "select", options: SERVICES.map((s) => s[0]) },
+    { name: "counsellor", label: "Assigned counsellor", type: "select", options: panel === "counsellor" ? [me] : COUNSELLORS },
+    { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : BRANCHES },
+    { name: "status", label: "Lead status", type: "select", options: STATUSES }, { name: "priority", label: "Priority", type: "select", options: ["High", "Medium", "Low"] },
+    { name: "value", label: "Estimated package value (₹)", type: "number" }, { name: "nextFollowup", label: "Next follow-up", type: "date", optional: true },
+    { name: "notes", label: "Notes", type: "textarea", optional: true },
+  ];
+  const defaults = { status: "New", priority: "Medium", branch: branch || "", counsellor: panel === "counsellor" ? me : "" };
+  const duplicate = (phone: string, exceptId?: string) => all.leads.find((l) => l.id !== exceptId && phoneKey(l.phone) === phoneKey(phone));
+  const check = (exceptId?: string) => (v: Lead): Record<string, string> => {
+    const d = duplicate(v.phone, exceptId);
+    return d ? { phone: `Duplicate: this number already belongs to ${d.id}` } : {};
+  };
+  const create = (v: Omit<Lead, "id" | "created">) => {
+    if (tenant.includes("(new)")) return null; // empty demo tenant is read-only
+    const lead: Lead = { ...v, id: newId("LD"), created: TODAY };
+    add("leads", lead);
+    if (lead.nextFollowup) add("followups", { id: newId("FU"), leadId: lead.id, patient: lead.name, staff: lead.counsellor, branch: lead.branch, date: lead.nextFollowup, time: "10:00", channel: "Call", status: "Open", outcome: "", notes: lead.notes });
+    return lead;
+  };
+  return { fields, defaults, check, create, duplicate };
+}
+
+export function Leads() {
+  const { db, href, has, tenant } = useScope();
+  const { toast } = useStore();
+  const form = useLeadForm();
+  const router = useRouter();
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Lead | null>(null);
+  const [view, setView] = useState<Lead | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const { update } = useStore();
+  const detail = has("leadDetail")?.[0] ?? has("leads")?.[0];
+  const open = (l: Lead) => (detail ? router.push(href(detail, l.id)) : setView(l));
+
+  const importCsv = async (f: File) => {
+    if (f.size > 1_000_000) return toast("CSV must be under 1 MB", "error");
+    let ok = 0, skipped = 0;
+    const seen = new Set<string>();
+    for (const r of parseCsv(await f.text()).slice(0, 500)) {
+      const name = r["patient name"] || r.name, phone = phoneKey(r.phone ?? "");
+      if (!name || !/^[6-9]\d{9}$/.test(phone) || seen.has(phone) || form.duplicate(phone)) { skipped++; continue; }
+      seen.add(phone);
+      const made = form.create({ name: name.slice(0, 200), phone, email: r.email ?? "", source: r["lead source"] || r.source || "Website", service: r["interested service"] || r.service || SERVICES[0][0], counsellor: form.defaults.counsellor || COUNSELLORS[0], branch: form.defaults.branch || BRANCHES[0], status: "New", priority: "Medium", value: Math.max(0, Number(r.value) || 0), nextFollowup: "", notes: "Imported" });
+      made ? ok++ : skipped++;
+    }
+    toast(`Imported ${ok}, skipped ${skipped} (invalid or duplicate)`);
+  };
+
+  return (
+    <>
+      <PageHeader title="Leads" description="Every enquiry, its owner and the next step." actions={<>
+        <input ref={file} type="file" accept=".csv,text/csv" className="hidden" aria-label="CSV file" onChange={(e) => { const f = e.target.files?.[0]; if (f) importCsv(f); e.target.value = ""; }} />
+        <Button variant="outline" onClick={() => file.current?.click()}><LuUpload />Import CSV</Button>
+        <Button onClick={() => setAdding(true)} disabled={tenant.includes("(new)")}><LuPlus />Add lead</Button>
+      </>} />
+      <DataTable rows={db.leads} exportName="leads" onRow={open} columns={[
+        { key: "name", label: "Patient name", render: (l) => <span className="flex items-center gap-2"><Avatar name={l.name} /><span><b className="block font-medium">{l.name}</b><span className="text-xs text-slate-500">{l.id}</span></span></span> },
+        { key: "phone", label: "Phone" }, { key: "service", label: "Service", filter: true }, { key: "source", label: "Source", filter: true },
+        { key: "counsellor", label: "Counsellor", filter: true },
+        { key: "status", label: "Status", filter: true, render: (l) => <Badge>{l.status}</Badge> },
+        { key: "priority", label: "Priority", filter: true, render: (l) => <Badge>{l.priority}</Badge> },
+        { key: "value", label: "Est. value", right: true, render: (l) => inr(l.value) },
+        { key: "nextFollowup", label: "Next follow-up", render: (l) => date(l.nextFollowup) },
+      ]} actions={(l) => <Button size="sm" variant="ghost" aria-label={`Edit ${l.name}`} onClick={() => setEditing(l)}><LuPencil /></Button>} />
+      <Modal open={adding} title="Add lead" onClose={() => setAdding(false)} drawer>
+        <Form fields={form.fields} initial={form.defaults} check={form.check()} onCancel={() => setAdding(false)} onSubmit={(v) => { if (form.create(v)) toast("Lead added"); setAdding(false); }} />
+      </Modal>
+      <Modal open={!!editing} title="Edit lead" onClose={() => setEditing(null)} drawer>
+        {editing && <Form key={editing.id} fields={form.fields} initial={editing} check={form.check(editing.id)} onCancel={() => setEditing(null)} onSubmit={(v) => { update("leads", editing.id, v); toast("Lead updated"); setEditing(null); }} />}
+      </Modal>
+      <Modal open={!!view} title="Lead details" onClose={() => setView(null)} drawer>{view && <LeadView id={view.id} />}</Modal>
+    </>
+  );
+}
+
+export function LeadView({ id }: { id: string }) {
+  const { db, panel } = useScope();
+  const { update, add, toast } = useStore();
+  const lead = db.leads.find((l) => l.id === id);
+  if (!lead) return <Empty title="Lead not found" hint="It may belong to another branch or user." />;
+  const timeline = [
+    { date: lead.created, text: `Enquiry received via ${lead.source}` },
+    ...db.followups.filter((f) => f.leadId === id).map((f) => ({ date: f.date, text: `${f.channel} follow-up ${f.status === "Done" ? `completed: ${f.outcome}` : "scheduled"}${f.notes ? ` · ${f.notes}` : ""}` })),
+    ...db.invoices.filter((i) => i.leadId === id).map((i) => ({ date: i.date, text: `Invoice ${i.id} raised` })),
+    ...db.payments.filter((p) => db.invoices.some((i) => i.leadId === id && i.id === p.invoiceId)).map((p) => ({ date: p.date, text: `${p.kind} of ${inr(p.amount)} via ${p.method}` })),
+  ].sort((a, b) => b.date.localeCompare(a.date));
+  const setStatus = (status: LeadStatus, lostReason?: string) => {
+    update("leads", id, { status, lostReason: status === "Lost" ? lostReason ?? LOST_REASONS[0] : undefined });
+    const c = db.cases.find((x) => x.leadId === id);
+    const stage = ({ New: "Interested", Contacted: "Interested", Consultation: "Consultation", Quoted: "Proposed", "Pending Decision": "Pending Decision", Converted: "Started", Lost: "Lost" } as const)[status];
+    if (c) update("cases", c.id, { stage, updated: TODAY });
+    toast(`Status changed to ${status}`);
+  };
+  const register = () => {
+    const p: Patient = { id: newId("PT"), name: lead.name, phone: lead.phone, email: lead.email, gender: "", age: 0, city: "", branch: lead.branch, registered: TODAY, leadId: lead.id };
+    add("patients", p); toast("Registered as patient");
+  };
+  return (
+    <div className="grid gap-4 lg:grid-cols-5">
+      <Card className="lg:col-span-3" title={<span className="flex items-center gap-2"><Avatar name={lead.name} />{lead.name}<Badge>{lead.status}</Badge></span>}>
+        <Details items={[["Lead ID", lead.id], ["Phone", lead.phone], ["Email", lead.email], ["Source", lead.source], ["Interested service", lead.service], ["Estimated value", inr(lead.value)], ["Branch", lead.branch], ["Priority", lead.priority], ["Next follow-up", date(lead.nextFollowup)], ["Lost reason", lead.lostReason], ["Notes", lead.notes]]} />
+        <div className="mt-5 grid gap-3 border-t border-line pt-4 sm:grid-cols-2">
+          <label className="text-xs font-medium text-slate-600">Status<select className={`${inputClass} mt-1`} value={lead.status} onChange={(e) => setStatus(e.target.value as LeadStatus)}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select></label>
+          <label className="text-xs font-medium text-slate-600">Assigned counsellor<select className={`${inputClass} mt-1`} disabled={panel === "counsellor"} value={lead.counsellor} onChange={(e) => { update("leads", id, { counsellor: e.target.value }); toast("Lead reassigned"); }}>{COUNSELLORS.map((s) => <option key={s}>{s}</option>)}</select></label>
+          {lead.status === "Lost" && <label className="text-xs font-medium text-slate-600">Lost reason<select className={`${inputClass} mt-1`} value={lead.lostReason} onChange={(e) => update("leads", id, { lostReason: e.target.value })}>{LOST_REASONS.map((s) => <option key={s}>{s}</option>)}</select></label>}
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <a href={`tel:+91${phoneKey(lead.phone)}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-sm"><LuPhone />Call</a>
+          {!db.patients.some((p) => p.leadId === id) && <Button variant="outline" onClick={register}>Register as patient</Button>}
+        </div>
+      </Card>
+      <div className="space-y-4 lg:col-span-2">
+        <Card title="Add activity">
+          <Form resetOnSubmit submit="Schedule" fields={[{ name: "date", label: "Date", type: "date" }, { name: "channel", label: "Channel", type: "select", options: ["Call", "WhatsApp", "Email", "Visit"] }, { name: "notes", label: "Note", type: "textarea" }]}
+            onSubmit={(v) => { add("followups", { ...v, id: newId("FU"), leadId: id, patient: lead.name, staff: lead.counsellor, branch: lead.branch, time: "10:00", status: "Open", outcome: "" }); update("leads", id, { nextFollowup: v.date }); toast("Follow-up scheduled"); }} />
+        </Card>
+        <Card title="Activity timeline">
+          <ol className="relative space-y-4 border-l border-line pl-4">{timeline.map((t, i) => <li key={i} className="text-sm"><i className="absolute -left-[5px] mt-1.5 h-2.5 w-2.5 rounded-full bg-brand-600" /><span className="block text-xs text-slate-500">{date(t.date)}</span>{t.text}</li>)}</ol>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+export function LeadDetailPage({ id }: { id?: string }) {
+  const { db, href, has } = useScope();
+  const current = id ?? db.leads[0]?.id;
+  const router = useRouter();
+  const slug = has("leadDetail")?.[0] ?? "leads";
+  return (
+    <>
+      <PageHeader title="Lead details" actions={<>
+        <select aria-label="Choose lead" className={`${inputClass} !w-64`} value={current ?? ""} onChange={(e) => router.push(href(slug, e.target.value))}>{db.leads.map((l) => <option key={l.id} value={l.id}>{l.name} · {l.id}</option>)}</select>
+        <Link href={href(has("leads")?.[0] ?? "")} className="inline-flex h-9 items-center rounded-lg border border-line bg-white px-3 text-sm">All leads</Link>
+      </>} />
+      {current ? <LeadView id={current} /> : <Empty title="No leads yet" />}
+    </>
+  );
+}
+
+export function NewEnquiry() {
+  const form = useLeadForm();
+  const { toast } = useStore();
+  const { db } = useScope();
+  const [phone, setPhone] = useState("");
+  const match = phoneKey(phone).length === 10 ? form.duplicate(phone) : undefined;
+  return (
+    <>
+      <PageHeader title="New enquiry" description="Capture a walk-in or phone enquiry in under a minute." />
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-2" title="Enquiry details">
+          <Form resetOnSubmit fields={form.fields} initial={form.defaults} check={form.check()} submit="Save enquiry" onSubmit={(v) => toast(form.create(v) ? "Enquiry saved" : "This demo organisation is read-only", "ok")} />
+        </Card>
+        <div className="space-y-4">
+          <Card title="Check for duplicates first">
+            <input aria-label="Phone to check" className={inputClass} placeholder="10-digit phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            {phoneKey(phone).length === 10 && (match ? <p className="mt-3 flex gap-2 text-sm text-amber-700"><LuTriangleAlert className="mt-0.5 shrink-0" />Already on file as {match.id} ({match.branch}).</p> : <p className="mt-3 text-sm text-brand-700">No existing record.</p>)}
+          </Card>
+          <Card title="Recent enquiries">
+            <ul className="space-y-2 text-sm">{db.leads.slice(0, 5).map((l) => <li key={l.id} className="flex justify-between gap-2"><span className="truncate">{l.name}<span className="block text-xs text-slate-500">{l.service}</span></span><Badge>{l.status}</Badge></li>)}</ul>
+          </Card>
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function LeadSearch() {
+  const { db } = useScope();
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const hits = q.trim().length > 1 ? db.leads.filter((l) => `${l.name} ${l.phone} ${l.id}`.toLowerCase().includes(q.trim().toLowerCase())) : [];
+  return (
+    <>
+      <PageHeader title="Lead search" description="Find an enquiry by name, phone or lead ID." />
+      <input autoFocus aria-label="Find a lead" className={`${inputClass} mb-4 !h-12 max-w-xl text-base`} placeholder="Type at least 2 characters…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {hits.slice(0, 30).map((l) => <button type="button" key={l.id} onClick={() => setOpen(l.id)} className="rounded-xl border border-line bg-white p-4 text-left hover:border-brand-500"><span className="flex justify-between gap-2"><b className="text-sm">{l.name}</b><Badge>{l.status}</Badge></span><span className="mt-1 block text-xs text-slate-500">{l.id} · {l.phone} · {l.service}</span></button>)}
+      </div>
+      {q.trim().length > 1 && !hits.length && <Empty title="No enquiry found" hint="Create it from New Enquiry." />}
+      <Modal drawer open={!!open} title="Lead details" onClose={() => setOpen(null)}>{open && <LeadView id={open} />}</Modal>
+    </>
+  );
+}
+
+export function Patients({ registerOnly }: { registerOnly?: boolean }) {
+  const { db, branch, panel, tenant } = useScope();
+  const { db: all, add, toast } = useStore();
+  const [adding, setAdding] = useState(false);
+  const [view, setView] = useState<Patient | null>(null);
+  const canAdd = panel !== "doctor" && !tenant.includes("(new)");
+  const form = (
+    <Form resetOnSubmit submit="Register patient" onCancel={registerOnly ? undefined : () => setAdding(false)} fields={[
+      { name: "name", label: "Full name" }, { name: "phone", label: "Phone", type: "tel" }, { name: "email", label: "Email", type: "email", optional: true },
+      { name: "gender", label: "Gender", type: "select", options: ["Female", "Male", "Other", "Prefer not to say"] }, { name: "age", label: "Age", type: "number" },
+      { name: "city", label: "City", optional: true }, { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : BRANCHES },
+    ]} initial={{ branch }} check={(v): Record<string, string> => (all.patients.some((p) => phoneKey(p.phone) === v.phone && p.name.toLowerCase() === v.name.toLowerCase()) ? { name: "This patient is already registered" } : v.age > 120 ? { age: "Enter a valid age" } : {})}
+      onSubmit={(v) => { if (tenant.includes("(new)")) return toast("This demo organisation is read-only", "error"); add("patients", { ...v, id: newId("PT"), registered: TODAY }); toast("Patient registered"); setAdding(false); }} />
+  );
+  if (registerOnly) return <><PageHeader title="Patient registration" description="Collect only what the visit needs." /><Card className="max-w-3xl">{form}</Card></>;
+  return (
+    <>
+      <PageHeader title="Patients" description="Contact and registration details only. No clinical records are kept here." actions={canAdd && <Button onClick={() => setAdding(true)}><LuPlus />Register patient</Button>} />
+      <DataTable rows={db.patients} onRow={setView} exportName={panel === "doctor" ? undefined : "patients"} columns={[
+        { key: "name", label: "Name" }, { key: "id", label: "Patient ID" }, { key: "phone", label: "Phone" }, { key: "gender", label: "Gender", filter: true },
+        { key: "age", label: "Age", right: true }, { key: "branch", label: "Branch", filter: true }, { key: "registered", label: "Registered", render: (p) => date(p.registered) },
+      ]} />
+      <Modal open={adding} title="Register patient" onClose={() => setAdding(false)} drawer>{form}</Modal>
+      <Modal open={!!view} title="Patient overview" onClose={() => setView(null)} drawer>
+        {view && <div className="space-y-5">
+          <Details items={[["Name", view.name], ["Patient ID", view.id], ["Phone", view.phone], ["Email", view.email], ["Gender", view.gender], ["Age", view.age || ""], ["City", view.city], ["Branch", view.branch]]} />
+          <div><h3 className="mb-2 text-sm font-semibold">Appointments</h3>
+            {db.appointments.filter((a) => a.patient === view.name).slice(0, 6).map((a) => <p key={a.id} className="flex justify-between border-t border-line py-2 text-sm"><span>{date(a.date)} {a.time} · {a.doctor}</span><Badge>{a.status}</Badge></p>)}
+            {!db.appointments.some((a) => a.patient === view.name) && <p className="text-sm text-slate-500">No appointments.</p>}
+          </div>
+        </div>}
+      </Modal>
+    </>
+  );
+}
+
+
+===== src\features\schedule.tsx =====
+"use client";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { LuChevronLeft, LuChevronRight, LuPlus } from "react-icons/lu";
+import type { Appointment, ApptStatus, Followup } from "@/types";
+import { useScope } from "@/lib/scope";
+import { useStore, newId } from "@/lib/store";
+import { BRANCHES, DOCTORS, SERVICES } from "@/data/demo";
+import { Badge, Button, Card, Confirm, Details, Empty, Modal, PageHeader, Stat, Stats, Tabs, cn } from "@/components/ui";
+import { DataTable } from "@/components/data-table";
+import { Form, inputClass } from "@/components/form";
+import { addDays, date, monthName, TODAY } from "@/utils/format";
+
+const weekday = (iso: string) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(`${iso}T00:00:00Z`).getUTCDay()];
+const weekStart = (iso: string) => addDays(iso, -((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7));
+
+function MonthGrid<T extends { id: string; date: string }>({ cursor, items, label, onDay }: { cursor: string; items: T[]; label: (x: T) => string; onDay: (d: string) => void }) {
+  const start = weekStart(`${cursor.slice(0, 7)}-01`);
+  return (
+    <div className="overflow-x-auto rounded-xl border border-line bg-white">
+      <div className="grid min-w-[640px] grid-cols-7">
+        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => <div key={d} className="border-b border-line bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-500">{d}</div>)}
+        {Array.from({ length: 42 }, (_, i) => addDays(start, i)).map((d) => {
+          const list = items.filter((x) => x.date === d);
+          return (
+            <button type="button" key={d} onClick={() => onDay(d)} aria-label={`${date(d)}, ${list.length} items`} className={cn("min-h-24 border-b border-r border-line p-1.5 text-left align-top hover:bg-brand-50", d.slice(0, 7) !== cursor.slice(0, 7) && "bg-slate-50/70 text-slate-400")}>
+              <span className={cn("inline-flex h-5 w-5 items-center justify-center rounded-full text-xs", d === TODAY && "bg-brand-700 text-white")}>{+d.slice(8)}</span>
+              {list.slice(0, 2).map((x) => <span key={x.id} className="mt-1 block truncate rounded bg-brand-100 px-1 text-[11px] text-brand-900">{label(x)}</span>)}
+              {list.length > 2 && <span className="mt-1 block text-[11px] text-slate-500">+{list.length - 2} more</span>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+const shiftMonth = (iso: string, n: number) => new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1 + n, 1)).toISOString().slice(0, 10);
+const Pager = ({ label, onPrev, onNext, onToday }: { label: string; onPrev: () => void; onNext: () => void; onToday: () => void }) => (
+  <div className="flex items-center gap-1.5">
+    <Button variant="outline" size="sm" aria-label="Previous" onClick={onPrev}><LuChevronLeft /></Button>
+    <Button variant="outline" size="sm" onClick={onToday}>Today</Button>
+    <Button variant="outline" size="sm" aria-label="Next" onClick={onNext}><LuChevronRight /></Button>
+    <span className="ml-2 text-sm font-semibold">{label}</span>
+  </div>
+);
+
+export function BookingForm({ onDone, initialDate }: { onDone?: () => void; initialDate?: string }) {
+  const { db, branch, me, panel, tenant } = useScope();
+  const { db: all, add, toast } = useStore();
+  const names = [...new Set([...db.patients.map((p) => p.name), ...db.leads.map((l) => l.name)])].sort();
+  return (
+    <Form resetOnSubmit submit="Book appointment" onCancel={onDone} initial={{ branch, date: initialDate ?? TODAY, doctor: panel === "doctor" ? me : "", type: "Consultation" }} fields={[
+      { name: "patient", label: "Patient / enquiry", type: "select", options: names },
+      { name: "doctor", label: "Doctor", type: "select", options: panel === "doctor" ? [me] : DOCTORS },
+      { name: "department", label: "Department", type: "select", options: [...new Set(SERVICES.map((s) => s[1]))] },
+      { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : BRANCHES },
+      { name: "date", label: "Date", type: "date" }, { name: "time", label: "Time", type: "time" },
+      { name: "type", label: "Type", type: "select", options: ["Consultation", "Review", "Procedure"] },
+    ]} check={(v): Record<string, string> => v.date < TODAY ? { date: "Choose today or a future date" } : all.appointments.some((a) => a.doctor === v.doctor && a.date === v.date && a.time === v.time && a.status !== "Cancelled") ? { time: "This doctor already has a booking at that time" } : {}}
+      onSubmit={(v) => { if (tenant.includes("(new)")) return toast("This demo organisation is read-only", "error"); add("appointments", { ...v, id: newId("AP"), status: "Scheduled" }); toast("Appointment booked"); onDone?.(); }} />
+  );
+}
+
+export function ApptActions({ a }: { a: Appointment }) {
+  const { panel } = useScope();
+  const { db, update, toast } = useStore();
+  const [resched, setResched] = useState(false);
+  const [cancel, setCancel] = useState(false);
+  const set = (status: ApptStatus) => { update("appointments", a.id, { status }); toast(`Marked ${status}`); };
+  if (a.status === "Completed" || a.status === "Cancelled") return <span className="text-xs text-slate-400">No further action</span>;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {a.status === "Scheduled" && a.date <= TODAY && panel !== "doctor" && <Button size="sm" onClick={() => set("Checked-in")}>Check in</Button>}
+      {a.status === "Checked-in" && <Button size="sm" onClick={() => set("Completed")}>Complete</Button>}
+      {a.status === "Scheduled" && a.date <= TODAY && <Button size="sm" variant="outline" onClick={() => set("No-show")}>No-show</Button>}
+      {panel !== "doctor" && <><Button size="sm" variant="outline" onClick={() => setResched(true)}>Reschedule</Button><Button size="sm" variant="ghost" onClick={() => setCancel(true)}>Cancel</Button></>}
+      <Modal open={resched} title="Reschedule appointment" onClose={() => setResched(false)}>
+        <Form initial={a} onCancel={() => setResched(false)} fields={[{ name: "date", label: "New date", type: "date" }, { name: "time", label: "New time", type: "time" }]}
+          check={(v): Record<string, string> => v.date < TODAY ? { date: "Choose today or a future date" } : db.appointments.some((x) => x.id !== a.id && x.doctor === a.doctor && x.date === v.date && x.time === v.time && x.status !== "Cancelled") ? { time: "Slot already taken" } : {}}
+          onSubmit={(v) => { update("appointments", a.id, { ...v, status: "Scheduled" }); toast("Rescheduled"); setResched(false); }} />
+      </Modal>
+      <Confirm open={cancel} title="Cancel appointment?" message={`${a.patient} on ${date(a.date)} at ${a.time}.`} onClose={() => setCancel(false)} onConfirm={() => set("Cancelled")} />
+    </div>
+  );
+}
+const ApptRow = ({ a }: { a: Appointment }) => (
+  <li className="flex flex-wrap items-center gap-3 border-t border-line py-3 first:border-0">
+    <span className="w-14 text-sm font-semibold tabular-nums">{a.time}</span>
+    <span className="min-w-40 flex-1 text-sm"><b className="font-medium">{a.patient}</b><span className="block text-xs text-slate-500">{a.type} · {a.department} · {a.doctor} · {a.branch}</span></span>
+    <Badge>{a.status}</Badge><ApptActions a={a} />
+  </li>
+);
+
+export function Appointments() {
+  const { db, panel } = useScope();
+  const [mode, setMode] = useState<"Day" | "Week" | "Month">("Day");
+  const [cursor, setCursor] = useState(TODAY);
+  const [booking, setBooking] = useState(false);
+  const [doctor, setDoctor] = useState("");
+  const items = db.appointments.filter((a) => !doctor || a.doctor === doctor).sort((a, b) => a.time.localeCompare(b.time));
+  const step = (n: number) => setCursor(mode === "Month" ? shiftMonth(cursor, n) : addDays(cursor, n * (mode === "Week" ? 7 : 1)));
+  const day = items.filter((a) => a.date === cursor);
+  return (
+    <>
+      <PageHeader title={panel === "doctor" ? "My appointments" : "Appointments"} actions={<>
+        {panel !== "doctor" && <select aria-label="Doctor" className={`${inputClass} !w-48`} value={doctor} onChange={(e) => setDoctor(e.target.value)}><option value="">All doctors</option>{DOCTORS.map((d) => <option key={d}>{d}</option>)}</select>}
+        {panel !== "doctor" && <Button onClick={() => setBooking(true)}><LuPlus />Book appointment</Button>}
+      </>} />
+      <Tabs tabs={["Day", "Week", "Month"] as const} value={mode} onChange={setMode} />
+      <div className="mb-3"><Pager label={mode === "Month" ? `${monthName(cursor)} ${cursor.slice(0, 4)}` : mode === "Week" ? `Week of ${date(weekStart(cursor))}` : `${weekday(cursor)}, ${date(cursor)}`} onPrev={() => step(-1)} onNext={() => step(1)} onToday={() => setCursor(TODAY)} /></div>
+      {mode === "Day" && <Card title={`${day.length} appointments`}>{day.length ? <ul>{day.map((a) => <ApptRow key={a.id} a={a} />)}</ul> : <Empty title="No appointments on this day" />}</Card>}
+      {mode === "Week" && <div className="grid gap-2 md:grid-cols-4 xl:grid-cols-7">
+        {Array.from({ length: 7 }, (_, i) => addDays(weekStart(cursor), i)).map((d) => (
+          <button type="button" key={d} onClick={() => { setCursor(d); setMode("Day"); }} className={cn("min-h-40 rounded-xl border bg-white p-2 text-left", d === TODAY ? "border-brand-600" : "border-line")}>
+            <span className="text-xs font-semibold">{weekday(d)} {+d.slice(8)}</span>
+            {items.filter((a) => a.date === d).map((a) => <span key={a.id} className="mt-1.5 block rounded-md border-l-2 border-brand-600 bg-brand-50 px-1.5 py-1 text-[11px]"><b>{a.time}</b> {a.patient}</span>)}
+          </button>
+        ))}
+      </div>}
+      {mode === "Month" && <MonthGrid cursor={cursor} items={items} label={(a) => `${a.time} ${a.patient}`} onDay={(d) => { setCursor(d); setMode("Day"); }} />}
+      <Modal open={booking} title="Book appointment" onClose={() => setBooking(false)} drawer><BookingForm onDone={() => setBooking(false)} initialDate={cursor < TODAY ? TODAY : cursor} /></Modal>
+    </>
+  );
+}
+export const Booking = () => <><PageHeader title="Appointment booking" /><Card className="max-w-3xl"><BookingForm /></Card></>;
+
+export function CheckIn() {
+  const { db } = useScope();
+  const today = db.appointments.filter((a) => a.date === TODAY).sort((a, b) => a.time.localeCompare(b.time));
+  return (
+    <>
+      <PageHeader title="Check-in" description={`Today's front-desk queue, ${date(TODAY)}`} />
+      <div className="grid gap-4 lg:grid-cols-3">
+        {([["Expected", ["Scheduled"]], ["Checked in", ["Checked-in"]], ["Closed", ["Completed", "No-show", "Cancelled"]]] as const).map(([title, statuses]) => {
+          const list = today.filter((a) => (statuses as readonly string[]).includes(a.status));
+          return <Card key={title} title={`${title} (${list.length})`}>{list.length ? <ul className="space-y-3">{list.map((a) => <li key={a.id} className="rounded-lg border border-line p-3 text-sm"><div className="flex justify-between gap-2"><b>{a.time} · {a.patient}</b><Badge>{a.status}</Badge></div><p className="mb-2 text-xs text-slate-500">{a.doctor}</p><ApptActions a={a} /></li>)}</ul> : <Empty title="Queue is clear" />}</Card>;
+        })}
+      </div>
+    </>
+  );
+}
+
+export function ApptDetail({ id }: { id?: string }) {
+  const { db, href, has } = useScope();
+  const router = useRouter();
+  const sorted = [...db.appointments].sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
+  const a = sorted.find((x) => x.id === id) ?? (id ? undefined : sorted.find((x) => x.date >= TODAY));
+  return (
+    <>
+      <PageHeader title="Appointment details" actions={<select aria-label="Choose appointment" className={`${inputClass} !w-72`} value={a?.id ?? ""} onChange={(e) => router.push(href(has("apptDetail")![0], e.target.value))}>{sorted.map((x) => <option key={x.id} value={x.id}>{date(x.date)} {x.time} · {x.patient}</option>)}</select>} />
+      {a ? <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-2" title={a.patient} action={<Badge>{a.status}</Badge>}>
+          <Details items={[["Appointment ID", a.id], ["Date", date(a.date)], ["Time", a.time], ["Type", a.type], ["Department", a.department], ["Branch", a.branch], ["Doctor", a.doctor]]} />
+          <div className="mt-5 border-t border-line pt-4"><ApptActions a={a} /></div>
+        </Card>
+        <Card title="Other visits">{db.appointments.filter((x) => x.patient === a.patient && x.id !== a.id).slice(0, 5).map((x) => <p key={x.id} className="flex justify-between border-t border-line py-2 text-sm first:border-0">{date(x.date)}<Badge>{x.status}</Badge></p>)}</Card>
+      </div> : <Empty title="Appointment not found" />}
+    </>
+  );
+}
+export function ApptHistory() {
+  const { db } = useScope();
+  return <><PageHeader title="Appointment history" /><DataTable rows={db.appointments.filter((a) => a.date < TODAY).sort((a, b) => b.date.localeCompare(a.date))} exportName="appointment-history" columns={[
+    { key: "date", label: "Date", render: (a) => date(a.date) }, { key: "time", label: "Time" }, { key: "patient", label: "Patient" }, { key: "department", label: "Department", filter: true }, { key: "type", label: "Type", filter: true }, { key: "status", label: "Status", filter: true, render: (a) => <Badge>{a.status}</Badge> },
+  ]} /></>;
+}
+
+export function FollowupList({ rows }: { rows: Followup[] }) {
+  const { update, add, toast } = useStore();
+  const [active, setActive] = useState<Followup | null>(null);
+  return (
+    <>
+      {rows.length ? <ul className="divide-y divide-line">{rows.map((f) => (
+        <li key={f.id} className="flex flex-wrap items-center gap-3 py-3">
+          <span className="w-24 text-xs font-medium">{date(f.date)}<span className="block text-slate-500">{f.time}</span></span>
+          <span className="min-w-40 flex-1 text-sm"><b className="font-medium">{f.patient}</b><span className="block text-xs text-slate-500">{f.channel} · {f.staff} · {f.branch}{f.outcome && ` · ${f.outcome}`}</span></span>
+          {f.status === "Done" ? <Badge>Done</Badge> : <>{f.date < TODAY && <Badge>Overdue</Badge>}<Button size="sm" variant="outline" onClick={() => setActive(f)}>Log outcome</Button></>}
+        </li>
+      ))}</ul> : <Empty title="No follow-ups here" />}
+      <Modal open={!!active} title={`Follow-up · ${active?.patient ?? ""}`} onClose={() => setActive(null)}>
+        {active && <Form submit="Save outcome" onCancel={() => setActive(null)} fields={[
+          { name: "outcome", label: "Outcome", type: "select", options: ["Interested", "Appointment booked", "Call back later", "No answer", "Not interested"] },
+          { name: "next", label: "Next follow-up", type: "date", optional: true }, { name: "notes", label: "Notes", type: "textarea", optional: true },
+        ]} check={(v): Record<string, string> => (v.next && v.next < TODAY ? { next: "Choose today or later" } : {})}
+          onSubmit={(v) => {
+            update("followups", active.id, { status: "Done", outcome: v.outcome, notes: v.notes });
+            update("leads", active.leadId, { nextFollowup: v.next });
+            if (v.next) add("followups", { ...active, id: newId("FU"), date: v.next, status: "Open", outcome: "", notes: v.notes });
+            toast("Outcome saved"); setActive(null);
+          }} />}
+      </Modal>
+    </>
+  );
+}
+
+export function Followups({ calendar }: { calendar?: boolean }) {
+  const { db } = useScope();
+  type T = "Today" | "Upcoming" | "Overdue" | "Calendar" | "History";
+  const [tab, setTab] = useState<T>(calendar ? "Calendar" : "Today");
+  const [cursor, setCursor] = useState(TODAY);
+  const [picked, setPicked] = useState<string | null>(null);
+  const open = db.followups.filter((f) => f.status === "Open").sort((a, b) => a.date.localeCompare(b.date));
+  const sets = { Today: open.filter((f) => f.date === TODAY), Upcoming: open.filter((f) => f.date > TODAY), Overdue: open.filter((f) => f.date < TODAY), History: db.followups.filter((f) => f.status === "Done").sort((a, b) => b.date.localeCompare(a.date)) };
+  return (
+    <>
+      <PageHeader title={calendar ? "Follow-up calendar" : "Follow-ups"} description="Log the outcome and set the next touch before closing." />
+      <Stats><Stat label="Due today" value={sets.Today.length} /><Stat label="Overdue" value={sets.Overdue.length} hint="Act on these first" /><Stat label="Upcoming" value={sets.Upcoming.length} /><Stat label="Completed" value={sets.History.length} /></Stats>
+      <Tabs tabs={["Today", "Upcoming", "Overdue", "Calendar", "History"] as const} value={tab} onChange={setTab} />
+      {tab === "Calendar" ? <>
+        <div className="mb-3"><Pager label={`${monthName(cursor)} ${cursor.slice(0, 4)}`} onPrev={() => setCursor(shiftMonth(cursor, -1))} onNext={() => setCursor(shiftMonth(cursor, 1))} onToday={() => setCursor(TODAY)} /></div>
+        <MonthGrid cursor={cursor} items={db.followups} label={(f) => f.patient} onDay={setPicked} />
+        <Modal drawer open={!!picked} title={`Follow-ups on ${date(picked ?? "")}`} onClose={() => setPicked(null)}><FollowupList rows={db.followups.filter((f) => f.date === picked)} /></Modal>
+      </> : <Card><FollowupList key={tab} rows={sets[tab].slice(0, 40)} />{sets[tab].length > 40 && <p className="pt-3 text-xs text-slate-500">Showing the first 40 of {sets[tab].length}.</p>}</Card>}
+    </>
+  );
+}
+
+
+===== src\layouts\app-shell.tsx =====
+"use client";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, type ReactNode } from "react";
+import * as I from "react-icons/lu";
+import { PANELS, pagesOf } from "@/data/panels";
+import { BRANCHES } from "@/data/demo";
+import { useScope, TENANTS } from "@/lib/scope";
+import { useStore } from "@/lib/store";
+import { Avatar, cn } from "@/components/ui";
+
+const ICONS: Record<string, I.IconType> = {
+  grid: I.LuLayoutDashboard, chart: I.LuChartColumn, activity: I.LuActivity, building: I.LuBuilding2, plus: I.LuCirclePlus, info: I.LuInfo, inbox: I.LuInbox, repeat: I.LuRepeat, layers: I.LuLayers, rupee: I.LuIndianRupee, card: I.LuCreditCard, shield: I.LuShield, users: I.LuUsers, ticket: I.LuTicket, database: I.LuDatabase, toggle: I.LuToggleRight, list: I.LuList, lock: I.LuLock, settings: I.LuSettings, user: I.LuUser, flag: I.LuFlag, columns: I.LuColumns3, check: I.LuSquareCheck, alert: I.LuTriangleAlert, undo: I.LuUndo2, file: I.LuFileText, target: I.LuTarget, phone: I.LuPhone, calendar: I.LuCalendar, bell: I.LuBell, search: I.LuSearch,
+};
+
+function Menu({ label, trigger, children }: { label: string; trigger: ReactNode; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+      <button type="button" aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-9 items-center gap-2 rounded-lg px-2 hover:bg-brand-50">{trigger}</button>
+      {open && <>
+        <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+        <div className="absolute right-0 z-40 mt-1 w-72 rounded-xl border border-line bg-white p-1.5 shadow-xl">{children(() => setOpen(false))}</div>
+      </>}
+    </div>
+  );
+}
+const item = "block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-brand-50";
+
+export function AppShell({ slug, branch, setBranch, tenant, setTenant, children }: { slug: string; branch: string; setBranch: (b: string) => void; tenant: string; setTenant: (t: string) => void; children: ReactNode }) {
+  const { db, panel, def, me, href, has } = useScope();
+  const { reset } = useStore();
+  const router = useRouter();
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobile, setMobile] = useState(false);
+  const [q, setQ] = useState("");
+  const page = pagesOf(panel).find((p) => p[0] === slug);
+  const noticeHref = has("notifications");
+  const unread = db.notices.filter((n) => !n.read).length;
+
+  // Global search only returns records the active panel is allowed to open.
+  const results: { label: string; sub: string; to: string }[] = [];
+  const term = q.trim().toLowerCase();
+  if (term.length > 1) {
+    for (const p of pagesOf(panel)) if (p[1].toLowerCase().includes(term)) results.push({ label: p[1], sub: "Page", to: href(p[0]) });
+    const leadPage = has("leads") ?? has("leadSearch");
+    if (leadPage) for (const l of db.leads) if (`${l.name} ${l.phone} ${l.id}`.toLowerCase().includes(term)) results.push({ label: l.name, sub: `${l.id} · ${l.service}`, to: href(has("leadDetail")?.[0] ?? leadPage[0], l.id) });
+    if (has("orgs")) for (const o of db.orgs) if (o.name.toLowerCase().includes(term)) results.push({ label: o.name, sub: o.type, to: href(has("orgDetail")?.[0] ?? "organisations", o.id) });
+    if (has("tickets")) for (const t of db.tickets) if (`${t.subject} ${t.id}`.toLowerCase().includes(term)) results.push({ label: t.subject, sub: t.id, to: href(has("ticketDetail")?.[0] ?? has("tickets")![0], t.id) });
+  }
+
+  const nav = (compact: boolean) => (
+    <nav aria-label="Main" className="flex-1 overflow-y-auto px-2 pb-6">
+      {Object.entries(def.groups).map(([group, pages]) => (
+        <div key={group} className="mt-4">
+          {!compact && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-brand-200/60">{group}</p>}
+          {pages.map(([s, label, , icon]) => {
+            const Icon = ICONS[icon] ?? I.LuCircle;
+            return (
+              <Link key={s} href={href(s)} title={label} aria-current={s === slug ? "page" : undefined} onClick={() => setMobile(false)}
+                className={cn("flex items-center gap-3 rounded-lg px-3 py-2 text-sm", s === slug ? "bg-white/15 font-medium text-white" : "text-brand-100/80 hover:bg-white/10 hover:text-white", compact && "justify-center")}>
+                <Icon className="h-4 w-4 shrink-0" />{!compact && <span className="truncate">{label}</span>}
+              </Link>
+            );
+          })}
+        </div>
+      ))}
+    </nav>
+  );
+  const brand = (compact: boolean) => (
+    <Link href="/" className="flex h-14 items-center gap-2.5 border-b border-white/10 px-4 text-white">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-500"><I.LuTrendingUp /></span>
+      {!compact && <span className="leading-tight"><b className="block text-[11px] tracking-wide">WEB LEADING INDIA</b><span className="text-[11px] text-brand-200">Healthcare Revenue OS</span></span>}
+    </Link>
+  );
+
+  return (
+    <div className="flex min-h-screen">
+      <aside className={cn("no-print sticky top-0 hidden h-screen shrink-0 flex-col bg-brand-950 lg:flex", collapsed ? "w-16" : "w-60")}>{brand(collapsed)}{nav(collapsed)}</aside>
+      {mobile && <div className="fixed inset-0 z-50 flex lg:hidden"><aside className="flex w-64 flex-col bg-brand-950">{brand(false)}{nav(false)}</aside><button type="button" aria-label="Close menu" className="flex-1 bg-slate-900/50" onClick={() => setMobile(false)} /></div>}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="no-print sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-line bg-white/95 px-3 backdrop-blur sm:px-5">
+          <button type="button" aria-label="Open menu" className="rounded-lg p-2 hover:bg-brand-50 lg:hidden" onClick={() => setMobile(true)}><I.LuMenu /></button>
+          <button type="button" aria-label="Collapse sidebar" className="hidden rounded-lg p-2 hover:bg-brand-50 lg:block" onClick={() => setCollapsed(!collapsed)}><I.LuPanelLeft /></button>
+          {def.area === "org" && <>
+            <select aria-label="Organisation" value={tenant} onChange={(e) => setTenant(e.target.value)} className="hidden h-9 max-w-48 rounded-lg border border-line bg-white px-2 text-sm md:block">{TENANTS.map((t) => <option key={t}>{t}</option>)}</select>
+            {def.branch ? <span className="hidden rounded-lg bg-brand-50 px-2.5 py-1.5 text-xs font-medium text-brand-800 sm:block">{def.branch} branch</span> :
+              <select aria-label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)} className="hidden h-9 rounded-lg border border-line bg-white px-2 text-sm sm:block"><option value="">All branches</option>{BRANCHES.map((b) => <option key={b}>{b}</option>)}</select>}
+          </>}
+          <div className="relative ml-auto min-w-0 max-w-xs flex-1">
+            <I.LuSearch className="absolute left-3 top-2.5 text-slate-400" />
+            <input aria-label="Global search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setQ("")} placeholder="Search…" className="h-9 w-full rounded-lg border border-line bg-canvas pl-9 pr-3 text-sm" />
+            {term.length > 1 && <ul className="absolute right-0 z-40 mt-1 max-h-80 w-72 overflow-y-auto rounded-xl border border-line bg-white p-1.5 shadow-xl">
+              {results.slice(0, 8).map((r) => <li key={r.to + r.label}><button type="button" className={item} onClick={() => { setQ(""); router.push(r.to); }}>{r.label}<span className="block text-xs text-slate-500">{r.sub}</span></button></li>)}
+              {!results.length && <li className="px-3 py-2 text-sm text-slate-500">No results</li>}
+            </ul>}
+          </div>
+          {def.area === "org" && <Menu label={`Notifications, ${unread} unread`} trigger={<span className="relative"><I.LuBell />{unread > 0 && <span className="absolute -right-1.5 -top-1.5 rounded-full bg-red-600 px-1 text-[9px] font-bold text-white">{unread}</span>}</span>}>
+            {(close) => <>
+              {db.notices.slice(0, 4).map((n) => <div key={n.id} className="rounded-lg px-3 py-2"><p className={cn("text-sm", !n.read && "font-semibold")}>{n.title}</p><p className="text-xs text-slate-500">{n.body}</p></div>)}
+              {!db.notices.length && <p className="px-3 py-2 text-sm text-slate-500">No notifications</p>}
+              {noticeHref && <Link href={href(noticeHref[0])} onClick={close} className={cn(item, "text-center font-medium text-brand-700")}>View all</Link>}
+            </>}
+          </Menu>}
+          <Menu label="User menu" trigger={<><Avatar name={me} /><span className="hidden text-left leading-tight xl:block"><span className="block text-xs font-semibold">{me}</span><span className="block text-[11px] text-slate-500">{def.name}</span></span></>}>
+            {(close) => <>
+              {has("profile") && <Link href={href("profile")} onClick={close} className={item}>Profile settings</Link>}
+              <p className="px-3 pb-1 pt-2 text-xs font-semibold text-slate-400">Switch demo panel</p>
+              <div className="max-h-52 overflow-y-auto">{Object.entries(PANELS).map(([k, p]) => <Link key={k} href={`/${k}`} onClick={close} className={cn(item, k === panel && "bg-brand-50 font-medium")}>{p.name}</Link>)}</div>
+              <button type="button" className={item} onClick={() => { reset(); close(); }}>Reset demo data</button>
+              <Link href="/" className={item}>Sign out</Link>
+            </>}
+          </Menu>
+        </header>
+        <main className="mx-auto w-full max-w-[1400px] flex-1 p-4 sm:p-6">
+          <ol aria-label="Breadcrumb" className="no-print mb-3 flex items-center gap-1.5 text-xs text-slate-500">
+            <li><Link href={href("")} className="hover:text-brand-700">{def.name}</Link></li>
+            {slug && <><I.LuChevronRight /><li aria-current="page" className="font-medium text-ink">{page?.[1]}</li></>}
+          </ol>
+          {children}
+        </main>
+        <footer className="no-print px-6 py-3 text-center text-xs text-slate-400">WEB LEADING INDIA · Recover More. Grow Smarter. · Demo data only</footer>
+      </div>
+    </div>
+  );
+}
+
+
+===== src\lib\revenue.ts =====
+// Revenue definitions. Money figures come only from invoices and payment records, never from a status change.
+import type { DB, Invoice, Payment } from "@/types";
+import { months, sum, TODAY } from "@/utils/format";
+
+export const invoiceTotal = (i: Invoice) => Math.round((i.amount - i.discount) * (1 + i.taxRate / 100));
+export const paidOn = (i: Invoice, payments: Payment[]) => sum(payments.filter((p) => p.invoiceId === i.id), (p) => (p.kind === "Refund" ? -p.amount : p.amount));
+export const balance = (i: Invoice, payments: Payment[]) => (i.cancelled ? 0 : invoiceTotal(i) - paidOn(i, payments));
+export function invoiceStatus(i: Invoice, payments: Payment[]) {
+  if (i.cancelled) return "Cancelled";
+  const due = balance(i, payments);
+  if (due <= 0) return "Paid";
+  if (i.due < TODAY) return "Overdue";
+  return paidOn(i, payments) > 0 ? "Partial" : "Unpaid";
+}
+/** Recovered revenue = money actually received after an invoice's due date. Each item is an auditable payment record. */
+export function recoveries(db: Pick<DB, "invoices" | "payments">) {
+  const byId = new Map(db.invoices.map((i) => [i.id, i]));
+  return db.payments.filter((p) => p.kind === "Payment" && byId.has(p.invoiceId) && p.date > byId.get(p.invoiceId)!.due).map((p) => ({ ...p, invoice: byId.get(p.invoiceId)! }));
+}
+export function revenue(db: DB) {
+  const live = db.invoices.filter((i) => !i.cancelled);
+  const ids = new Set(live.map((i) => i.id));
+  const collected = sum(db.payments.filter((p) => ids.has(p.invoiceId)), (p) => (p.kind === "Refund" ? -p.amount : p.amount));
+  const invoiced = sum(live, invoiceTotal);
+  return {
+    potential: sum(db.leads.filter((l) => l.status !== "Lost" && l.status !== "Converted"), (l) => l.value),
+    quoted: sum(db.cases.filter((c) => c.stage !== "Lost"), (c) => c.quoted),
+    invoiced, collected,
+    outstanding: sum(live, (i) => Math.max(0, balance(i, db.payments))),
+    lost: sum(db.leads.filter((l) => l.status === "Lost"), (l) => l.value),
+    recovered: sum(recoveries(db), (p) => p.amount),
+  };
+}
+export const monthly = (db: Pick<DB, "invoices" | "payments">) =>
+  months(6).map((m) => ({
+    month: m,
+    invoiced: sum(db.invoices.filter((i) => !i.cancelled && i.date.startsWith(m)), invoiceTotal),
+    collected: sum(db.payments.filter((p) => p.date.startsWith(m)), (p) => (p.kind === "Refund" ? -p.amount : p.amount)),
+  }));
+export function funnel(db: DB) {
+  const order = ["New", "Contacted", "Consultation", "Quoted", "Pending Decision", "Converted"];
+  const reached = (n: number) => db.leads.filter((l) => order.indexOf(l.status) >= n).length;
+  return [{ label: "All enquiries", value: db.leads.length }, { label: "Contacted", value: reached(1) }, { label: "Consultation", value: reached(2) }, { label: "Quoted", value: reached(3) }, { label: "Converted", value: reached(5) }];
+}
+
+
+===== src\lib\scope.tsx =====
+"use client";
+// Narrows the demo database to what the active role, organisation and branch may see.
+// This is a UI convenience only; Phase 2 enforces the same rules with RLS.
+import { createContext, useContext, useMemo } from "react";
+import type { DB } from "@/types";
+import { PANELS, pagesOf } from "@/data/panels";
+import { useStore } from "./store";
+
+export const TENANTS = ["Nova Fertility Demo", "Aarogya Demo Care (new)"];
+export const ScopeCtx = createContext<{ panel: string; branch: string; tenant: string }>({ panel: "owner", branch: "", tenant: TENANTS[0] });
+
+export function useScope() {
+  const { panel, branch, tenant } = useContext(ScopeCtx);
+  const { db } = useStore();
+  const def = PANELS[panel];
+  const me = def.user;
+  const scoped = useMemo<DB>(() => {
+    if (def.area === "platform") return db;
+    // The second tenant has no records: it must never see the first tenant's data.
+    if (tenant !== TENANTS[0]) return { ...db, leads: [], patients: [], followups: [], appointments: [], cases: [], invoices: [], payments: [], tasks: [], notices: [], staff: [], branches: [], services: [] };
+    const b = def.branch ?? branch;
+    const inB = <T extends { branch: string }>(a: T[]) => (b ? a.filter((x) => x.branch === b) : a);
+    let leads = inB(db.leads), followups = inB(db.followups), cases = inB(db.cases), appointments = inB(db.appointments), tasks = inB(db.tasks), patients = inB(db.patients);
+    if (panel === "counsellor") {
+      leads = leads.filter((l) => l.counsellor === me); followups = followups.filter((f) => f.staff === me); cases = cases.filter((c) => c.counsellor === me); tasks = tasks.filter((t) => t.assignee === me);
+      patients = patients.filter((p) => leads.some((l) => l.id === p.leadId));
+    }
+    if (panel === "doctor") {
+      appointments = appointments.filter((a) => a.doctor === me); cases = cases.filter((c) => c.doctor === me);
+      patients = patients.filter((p) => appointments.some((a) => a.patient === p.name));
+      leads = []; followups = [];
+    }
+    const invoices = inB(db.invoices);
+    const ids = new Set(invoices.map((i) => i.id));
+    return { ...db, leads, followups, cases, appointments, tasks, patients, invoices, payments: db.payments.filter((p) => ids.has(p.invoiceId)), staff: inB(db.staff) };
+  }, [db, def, panel, branch, tenant, me]);
+
+  const has = (view: string) => pagesOf(panel).find((p) => p[2] === view);
+  const href = (slug: string, id?: string) => `/${panel}${slug ? `/${slug}` : ""}${id ? `/${id}` : ""}`;
+  return { db: scoped, panel, def, me, branch: def.branch ?? branch, tenant, has, href };
+}
+
+
+===== src\lib\store.tsx =====
+"use client";
+// Phase 1 data layer: in-memory demo database persisted per browser. Phase 2 swaps this for Supabase.
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import type { Collection, DB } from "@/types";
+import { seed } from "@/data/demo";
+import { TODAY } from "@/utils/format";
+
+const KEY = "wli-demo-db-v1";
+type Item<K extends Collection> = DB[K][number];
+interface Store {
+  db: DB;
+  add: <K extends Collection>(c: K, row: Item<K>) => void;
+  update: <K extends Collection>(c: K, id: string, patch: Partial<Item<K>>) => void;
+  remove: (c: Collection, id: string) => void;
+  setFlag: (key: string, value: boolean) => void;
+  reset: () => void;
+  toast: (message: string, tone?: "ok" | "error") => void;
+}
+const Ctx = createContext<Store | null>(null);
+export const useStore = () => { const s = useContext(Ctx); if (!s) throw new Error("StoreProvider missing"); return s; };
+export const newId = (prefix: string) => `${prefix}-${Date.now().toString(36).slice(-5).toUpperCase()}${Math.floor(Math.random() * 36).toString(36).toUpperCase()}`;
+
+export function StoreProvider({ children }: { children: ReactNode }) {
+  const [db, setDb] = useState<DB>(seed);
+  const [ready, setReady] = useState(false);
+  const [toasts, setToasts] = useState<{ id: number; message: string; tone: string }[]>([]);
+
+  useEffect(() => {
+    try { const raw = localStorage.getItem(KEY); if (raw) setDb(JSON.parse(raw)); } catch { /* storage unavailable */ }
+    setReady(true);
+  }, []);
+  useEffect(() => { if (ready) try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* ignore */ } }, [db, ready]);
+
+  const toast = useCallback((message: string, tone: "ok" | "error" = "ok") => {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [...t, { id, message, tone }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3500);
+  }, []);
+
+  const log = (d: DB, action: string, entity: string): DB => ({ ...d, audit: [{ id: newId("AU"), date: TODAY, actor: "Demo user", action, entity, ip: "192.0.2.1" }, ...d.audit] });
+  const add: Store["add"] = (c, row) => setDb((d) => log({ ...d, [c]: [row, ...d[c]] }, `Created in ${c}`, row.id));
+  const update: Store["update"] = (c, id, patch) => setDb((d) => log({ ...d, [c]: (d[c] as { id: string }[]).map((r) => (r.id === id ? { ...r, ...patch } : r)) }, `Updated ${c}`, id));
+  const remove: Store["remove"] = (c, id) => setDb((d) => log({ ...d, [c]: (d[c] as { id: string }[]).filter((r) => r.id !== id) }, `Deleted from ${c}`, id));
+  const setFlag = (key: string, value: boolean) => setDb((d) => ({ ...d, flags: { ...d.flags, [key]: value } }));
+  const reset = () => { setDb(seed()); toast("Demo data reset"); };
+
+  return (
+    <Ctx.Provider value={{ db, add, update, remove, setFlag, reset, toast }}>
+      {children}
+      <div className="no-print fixed bottom-4 right-4 z-[70] space-y-2" role="status" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className={`rounded-lg px-4 py-3 text-sm font-medium text-white shadow-lg ${t.tone === "error" ? "bg-red-600" : "bg-brand-900"}`}>{t.message}</div>
+        ))}
+      </div>
+    </Ctx.Provider>
+  );
+}
+
+
+===== src\types\index.ts =====
+export type LeadStatus = "New" | "Contacted" | "Consultation" | "Quoted" | "Pending Decision" | "Converted" | "Lost";
+export type Priority = "High" | "Medium" | "Low";
+export type ApptStatus = "Scheduled" | "Checked-in" | "Completed" | "Cancelled" | "No-show";
+export type CaseStage = "Interested" | "Consultation" | "Proposed" | "Pending Decision" | "Started" | "Completed" | "Lost";
+
+export interface Row { id: string }
+export interface Org extends Row { name: string; type: string; city: string; plan: string; status: "Active" | "Trial" | "Expired" | "Suspended" | "Pending"; users: number; branches: number; mrr: number; storageGb: number; joined: string; owner: string; email: string }
+export interface Branch extends Row { name: string; city: string; phone: string; manager: string; status: "Active" | "Inactive" }
+export interface Staff extends Row { name: string; email: string; role: string; branch: string; status: "Active" | "Invited" | "Disabled"; lastActive: string }
+export interface Lead extends Row { name: string; phone: string; email: string; source: string; service: string; counsellor: string; branch: string; status: LeadStatus; priority: Priority; value: number; nextFollowup: string; notes: string; created: string; lostReason?: string }
+export interface Patient extends Row { name: string; phone: string; email: string; gender: string; age: number; city: string; branch: string; registered: string; leadId?: string }
+export interface Followup extends Row { leadId: string; patient: string; staff: string; branch: string; date: string; time: string; channel: string; status: "Open" | "Done"; outcome: string; notes: string }
+export interface Appointment extends Row { patient: string; doctor: string; department: string; branch: string; date: string; time: string; type: string; status: ApptStatus }
+export interface Service extends Row { name: string; department: string; price: number; active: string }
+export interface Case extends Row { leadId: string; patient: string; service: string; branch: string; counsellor: string; doctor: string; stage: CaseStage; consultation: "Pending" | "Done"; estimated: number; quoted: number; lostReason: string; updated: string }
+export interface Invoice extends Row { patient: string; leadId?: string; service: string; branch: string; date: string; due: string; amount: number; discount: number; taxRate: number; cancelled?: boolean }
+export interface Payment extends Row { invoiceId: string; date: string; amount: number; method: string; reference: string; kind: "Payment" | "Refund" }
+export interface Task extends Row { title: string; assignee: string; branch: string; due: string; priority: Priority; status: "To do" | "In progress" | "Done" }
+export interface Notice extends Row { title: string; body: string; type: "Follow-up" | "Appointment" | "Payment" | "System"; date: string; read: boolean }
+export interface Ticket extends Row { subject: string; org: string; category: string; priority: Priority; status: "Open" | "In progress" | "Waiting" | "Resolved"; assignee: string; created: string; resolution: string; messages: { from: string; text: string; date: string }[] }
+export interface Plan extends Row { name: string; price: number; users: number; branches: number; storageGb: number; features: string }
+export interface SubPayment extends Row { org: string; plan: string; amount: number; date: string; due: string; status: "Paid" | "Due" | "Overdue" | "Refunded"; method: string }
+export interface Audit extends Row { date: string; actor: string; action: string; entity: string; ip: string }
+
+export interface DB {
+  orgs: Org[]; branches: Branch[]; staff: Staff[]; leads: Lead[]; patients: Patient[]; followups: Followup[];
+  appointments: Appointment[]; services: Service[]; cases: Case[]; invoices: Invoice[]; payments: Payment[];
+  tasks: Task[]; notices: Notice[]; tickets: Ticket[]; plans: Plan[]; subPayments: SubPayment[]; audit: Audit[];
+  flags: Record<string, boolean>;
+}
+export type Collection = Exclude<keyof DB, "flags">;
+
+
+===== src\utils\format.ts =====
+/** Fixed "today" so demo data is identical on server and client. Replace with the real clock in Phase 2. */
+export const TODAY = "2026-12-03";
+
+export function addDays(iso: string, n: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const date = (iso: string) => (iso ? `${+iso.slice(8, 10)} ${MONTHS[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}` : "—");
+export const monthName = (ym: string) => MONTHS[+ym.slice(5, 7) - 1];
+export const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+export const short = (n: number) => (n >= 1e7 ? `₹${(n / 1e7).toFixed(2)}Cr` : n >= 1e5 ? `₹${(n / 1e5).toFixed(2)}L` : n >= 1e3 ? `₹${(n / 1e3).toFixed(1)}K` : `₹${n}`);
+export const sum = <T,>(a: T[], f: (x: T) => number) => a.reduce((t, x) => t + f(x), 0);
+
+/** Last `n` month keys ending with the current demo month. */
+export function months(n = 6): string[] {
+  const y = +TODAY.slice(0, 4), m = +TODAY.slice(5, 7) - 1;
+  return Array.from({ length: n }, (_, i) => new Date(Date.UTC(y, m - n + 1 + i, 1)).toISOString().slice(0, 7));
+}
+
+export function toCsv(rows: Record<string, unknown>[]): string {
+  if (!rows.length) return "";
+  const keys = Object.keys(rows[0]);
+  // Prefix formula-like cells so spreadsheets do not execute them.
+  const cell = (v: unknown) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return `"${s.replace(/"/g, '""')}"`; };
+  return [keys.join(","), ...rows.map((r) => keys.map((k) => cell(r[k])).join(","))].join("\r\n");
+}
+export function download(name: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name; a.click();
+  URL.revokeObjectURL(url);
+}
+export function parseCsv(text: string): Record<string, string>[] {
+  const rows: string[][] = [[]]; let cur = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') q = false; else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === ",") { rows[rows.length - 1].push(cur); cur = ""; }
+    else if (c === "\n") { rows[rows.length - 1].push(cur); cur = ""; rows.push([]); }
+    else if (c !== "\r") cur += c;
+  }
+  rows[rows.length - 1].push(cur);
+  const [head, ...body] = rows.filter((r) => r.some((x) => x.trim()));
+  if (!head) return [];
+  return body.map((r) => Object.fromEntries(head.map((h, i) => [h.trim().toLowerCase(), (r[i] ?? "").trim()])));
+}
+
+
+===== package.json =====
+{
+  "name": "webleadingindia-healthcare-revenue-os",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "next": "^16.0.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-icons": "^5.5.0",
+    "tailwind-merge": "^3.3.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.9.0"
+  },
+  "engines": { "node": ">=20.9" }
+}
+
+
+===== tsconfig.json =====
+{
+  "compilerOptions": {
+    "target": "ES2022", "lib": ["dom", "dom.iterable", "esnext"], "allowJs": false, "skipLibCheck": true,
+    "strict": true, "noEmit": true, "esModuleInterop": true, "module": "esnext", "moduleResolution": "bundler",
+    "resolveJsonModule": true, "isolatedModules": true, "jsx": "react-jsx", "incremental": true,
+    "plugins": [{ "name": "next" }], "paths": { "@/*": ["./src/*"] }
+  },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"],
+  "exclude": ["node_modules"]
+}
+
