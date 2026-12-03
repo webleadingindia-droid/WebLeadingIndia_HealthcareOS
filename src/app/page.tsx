@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { LuChevronRight, LuMenu, LuPlus } from "react-icons/lu";
-import { PANELS } from "@/data/panels";
+import { LuArrowUpRight, LuBuilding2, LuCalendarCheck, LuChartColumn, LuConciergeBell, LuHeadset, LuMenu, LuMessagesSquare, LuPlus, LuReceipt, LuSettings2, LuShieldCheck, LuStethoscope, LuUsers, LuWallet, LuGitBranch } from "react-icons/lu";
+import type { IconType } from "react-icons";
+import { PANELS, pagesOf } from "@/data/panels";
 
 const NAV = [["#journey", "How it works"], ["#features", "Features"], ["#panels", "Panels"], ["#faq", "Questions"]];
 
@@ -38,56 +39,69 @@ const FAQ = [
 ];
 
 const wrap = "mx-auto w-full max-w-6xl px-5 sm:px-8";
-const h2 = "text-3xl font-semibold leading-tight tracking-tight sm:text-4xl";
-const primary = "inline-flex h-12 items-center justify-center gap-1.5 rounded-full bg-[#f4b942] px-6 text-sm font-semibold text-brand-950 hover:bg-[#ffca5c]";
+const h2 = "text-[2rem] font-semibold leading-[1.1] tracking-[-0.03em] sm:text-5xl";
+const primary = "inline-flex h-12 items-center justify-center gap-2 rounded-full bg-[#f4b942] px-6 text-sm font-semibold text-brand-950 transition-colors hover:bg-[#ffca5c]";
 
-function Roles({ area, title, note }: { area: "platform" | "org"; title: string; note: string }) {
+const ICON: Record<string, IconType> = {
+  owner: LuBuilding2, clinic: LuSettings2, branch: LuGitBranch, reception: LuConciergeBell, counsellor: LuMessagesSquare, doctor: LuStethoscope, billing: LuReceipt,
+  "super-owner": LuShieldCheck, "saas-admin": LuUsers, support: LuHeadset, finance: LuWallet,
+};
+/** First few real page names of a panel, so each card says what is inside. */
+const inside = (key: string, n: number) => pagesOf(key).filter((p) => p[0] && p[2] !== "profile").slice(0, n).map((p) => p[1]);
+
+function RoleCard({ id, dark }: { id: string; dark?: boolean }) {
+  const p = PANELS[id], Icon = ICON[id], lead = id === "owner";
   return (
-    <div>
-      <h3 className="text-lg font-semibold">{title}</h3>
-      <p className="mt-1 text-sm text-slate-600">{note}</p>
-      <ul className="mt-4 border-t border-brand-950/15">
-        {Object.entries(PANELS).filter(([, p]) => p.area === area).map(([key, p]) => (
-          <li key={key} className="border-b border-brand-950/15">
-            <Link href={`/${key}`} className="group flex min-h-16 items-center gap-3 py-3 hover:bg-brand-50">
-              <span className="flex-1"><span className="block font-semibold">{p.name}</span><span className="block text-sm text-slate-600">{p.blurb}</span></span>
-              <LuChevronRight aria-hidden className="shrink-0 text-brand-700 transition-transform group-hover:translate-x-1" />
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <Link href={`/${id}`} className={`group relative flex flex-col rounded-3xl p-6 transition duration-200 hover:-translate-y-1 motion-reduce:transform-none ${
+      lead ? "bg-brand-950 text-white shadow-xl sm:col-span-2 lg:row-span-2 lg:p-8"
+      : dark ? "bg-white/[0.06] text-white ring-1 ring-white/10 hover:bg-white/10"
+      : "bg-white ring-1 ring-brand-950/10 hover:shadow-[0_24px_48px_-24px_rgba(2,44,34,0.35)]"}`}>
+      <span className="flex items-start justify-between">
+        <span className={`flex h-12 w-12 items-center justify-center rounded-2xl text-xl ${lead ? "bg-[#f4b942] text-brand-950" : dark ? "bg-white/10 text-brand-200" : "bg-brand-50 text-brand-800"}`}><Icon aria-hidden /></span>
+        <span className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors group-hover:border-[#f4b942] group-hover:bg-[#f4b942] group-hover:text-brand-950 ${lead || dark ? "border-white/20" : "border-brand-950/15"}`}><LuArrowUpRight aria-hidden /></span>
+      </span>
+      <span className={`mt-6 block font-semibold tracking-tight ${lead ? "text-3xl" : "text-lg"}`}>{p.name}</span>
+      <span className={`mt-1.5 block text-sm leading-relaxed ${lead ? "text-brand-100" : dark ? "text-brand-100/75" : "text-slate-600"}`}>{p.blurb}</span>
+      <span className={`mt-auto flex-wrap gap-1.5 pt-5 ${lead ? "flex" : "hidden sm:flex"}`}>
+        {inside(id, lead ? 9 : 3).map((x) => <span key={x} className={`rounded-full px-2.5 py-1 text-xs ${lead || dark ? "bg-white/10 text-brand-50" : "bg-canvas text-slate-700"}`}>{x}</span>)}
+      </span>
+    </Link>
   );
 }
 
 export default function Home() {
   return (
     <div className="overflow-x-clip bg-white">
-      <div className="bg-brand-950 text-white">
-        <header className={`${wrap} flex h-18 items-center justify-between gap-4`}>
+      {/* Smooth anchor scrolling, off for people who prefer less motion. */}
+      <style>{"@media (prefers-reduced-motion: no-preference){html{scroll-behavior:smooth}}"}</style>
+      <header className="sticky top-0 z-30 px-3 pt-3 text-white">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 rounded-full bg-brand-950/90 pl-6 pr-3 shadow-lg ring-1 ring-white/10 backdrop-blur-md">
           <Link href="/" className="leading-tight"><b className="block text-sm">Healthcare Revenue OS</b><span className="text-xs text-brand-200">by Web Leading India</span></Link>
           <nav aria-label="Main" className="hidden items-center gap-7 text-sm md:flex">
             {NAV.map(([href, label]) => <a key={href} href={href} className="text-brand-100 hover:text-white">{label}</a>)}
             <a href="#panels" className="rounded-full border border-white/30 px-4 py-2 font-medium hover:bg-white/10">Open demo</a>
           </nav>
           <details className="relative md:hidden">
-            <summary aria-label="Menu" className="flex h-11 w-11 list-none items-center justify-center rounded-full border border-white/25 [&::-webkit-details-marker]:hidden"><LuMenu /></summary>
+            <summary aria-label="Menu" className="flex h-11 w-11 list-none items-center justify-center rounded-full border border-white/25 [&::-webkit-details-marker]:hidden"><LuMenu aria-hidden /></summary>
             <nav aria-label="Mobile" className="absolute right-0 z-20 mt-2 w-52 rounded-2xl bg-white p-2 text-ink shadow-xl">
               {NAV.map(([href, label]) => <a key={href} href={href} className="block rounded-xl px-3 py-3 text-sm hover:bg-brand-50">{label}</a>)}
             </nav>
           </details>
-        </header>
+        </div>
+      </header>
 
-        <section className={`${wrap} grid items-center gap-12 pb-16 pt-10 lg:grid-cols-[1.1fr_1fr] lg:pb-24 lg:pt-16`}>
+      <div className="-mt-19 bg-brand-950 bg-[radial-gradient(70%_60%_at_80%_20%,rgba(16,185,129,0.28),transparent)] pt-19 text-white">
+
+        <section className={`${wrap} grid items-center gap-12 pb-20 pt-14 lg:grid-cols-[1.1fr_1fr] lg:pb-32 lg:pt-24`}>
           <div>
-            <h1 className="text-[2.6rem] font-semibold leading-[1.05] tracking-tight sm:text-6xl">Know which patients still need a call, and which bills are unpaid.</h1>
+            <h1 className="text-[2.6rem] font-semibold leading-[1.04] tracking-[-0.035em] sm:text-6xl">Know which patients still need a call, and which bills are unpaid.</h1>
             <p className="mt-6 max-w-lg text-lg leading-relaxed text-brand-100">One workspace for clinics and hospitals to track enquiries, appointments, treatments and collections.</p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <a href="#panels" className={primary}>Try the demo</a>
               <a href="#journey" className="inline-flex h-12 items-center justify-center rounded-full px-5 text-sm font-medium underline underline-offset-4">See how it works</a>
             </div>
           </div>
-          <figure className="rounded-3xl bg-white p-5 text-ink shadow-2xl sm:p-7 lg:rotate-1">
+          <figure className="rounded-[2rem] bg-white p-5 text-ink shadow-[0_40px_80px_-20px_rgba(0,0,0,0.55)] ring-8 ring-white/10 sm:p-7">
             <figcaption className="flex items-baseline justify-between gap-3 border-b-2 border-brand-950 pb-3"><b>Today&apos;s money list</b><span className="text-xs text-slate-500">Sample data</span></figcaption>
             <ul>
               {REGISTER.map((r) => (
@@ -104,7 +118,7 @@ export default function Home() {
       </div>
 
       <main>
-        <section id="journey" className={`${wrap} py-16 sm:py-24`}>
+        <section id="journey" className={`${wrap} scroll-mt-20 py-20 sm:py-28`}>
           <h2 className={`${h2} max-w-xl`}>From first enquiry to final payment</h2>
           <ol className="mt-10 grid gap-0 lg:grid-cols-5 lg:gap-6">
             {JOURNEY.map(([title, text], i) => (
@@ -117,25 +131,46 @@ export default function Home() {
           </ol>
         </section>
 
-        <section id="features" className="bg-canvas py-16 sm:py-24">
-          <div className={`${wrap} grid gap-10 lg:grid-cols-[1fr_2fr]`}>
-            <h2 className={h2}>What your team gets</h2>
-            <dl className="grid gap-x-10 sm:grid-cols-2">
-              {FEATURES.map(([title, text]) => <div key={title} className="border-t border-brand-950/15 py-5"><dt className="font-semibold">{title}</dt><dd className="mt-2 text-sm leading-relaxed text-slate-600">{text}</dd></div>)}
-            </dl>
+        <section id="features" className={`scroll-mt-20 ${wrap} pb-20 sm:pb-28`}>
+          <h2 className={`${h2} max-w-xl`}>What your team gets</h2>
+          <div className="mt-10 grid gap-4 md:grid-cols-6">
+            {FEATURES.map(([title, text], i) => {
+              const Icon = [LuMessagesSquare, LuCalendarCheck, LuReceipt, LuChartColumn, LuGitBranch, LuShieldCheck][i];
+              const wide = i === 0 || i === 3 || i === 5;
+              return (
+                <div key={title} className={`rounded-3xl p-6 sm:p-8 ${wide ? "md:col-span-4" : "md:col-span-2"} ${i === 0 ? "bg-brand-950 text-white" : i === 3 ? "bg-[#fdf1d6]" : "ring-1 ring-brand-950/10"}`}>
+                  <Icon aria-hidden className={`text-2xl ${i === 0 ? "text-[#f4b942]" : "text-brand-700"}`} />
+                  <h3 className="mt-5 text-xl font-semibold tracking-tight">{title}</h3>
+                  <p className={`mt-2 max-w-md text-sm leading-relaxed ${i === 0 ? "text-brand-100" : "text-slate-600"}`}>{text}</p>
+                  {i === 0 && <ul className="mt-6 flex flex-wrap gap-2 text-xs">{["New", "Contacted", "Consultation", "Quoted", "Pending decision", "Converted"].map((x) => <li key={x} className="rounded-full border border-white/20 px-3 py-1.5">{x}</li>)}</ul>}
+                  {i === 3 && <ul className="mt-6 grid grid-cols-3 gap-2 text-xs">{[["Invoiced", "h-full"], ["Collected", "h-2/3"], ["Outstanding", "h-1/3"]].map(([x, h]) => <li key={x}><span aria-hidden className="flex h-20 items-end"><span className={`w-full rounded-lg bg-brand-800 ${h}`} /></span><span className="mt-2 block">{x}</span></li>)}</ul>}
+                </div>
+              );
+            })}
           </div>
         </section>
 
-        <section id="panels" className={`${wrap} py-16 sm:py-24`}>
-          <h2 className={h2}>Choose a role to explore</h2>
-          <p className="mt-3 max-w-xl text-slate-600">Each person gets a panel with only the pages their job needs. No sign-in is needed for the demo.</p>
-          <div className="mt-10 grid gap-12 lg:grid-cols-2">
-            <Roles area="org" title="Clinic or hospital" note="For the owner and staff of a healthcare organisation." />
-            <Roles area="platform" title="Platform team" note="For the company that runs the software." />
+        <section id="panels" className="scroll-mt-20 bg-canvas py-20 sm:py-28">
+          <div className={wrap}>
+            <h2 className={`${h2} max-w-2xl`}>Choose a role to explore</h2>
+            <p className="mt-4 max-w-xl text-lg leading-relaxed text-slate-600">Each person gets a panel with only the pages their job needs. No sign-in is needed for the demo.</p>
+
+            <h3 className="mb-4 mt-12 text-lg font-semibold">Clinic or hospital</h3>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {["owner", "clinic", "branch", "reception", "counsellor", "doctor", "billing"].map((id) => <RoleCard key={id} id={id} />)}
+              <div className="flex flex-col justify-end rounded-3xl border border-dashed border-brand-950/20 p-6 sm:col-span-2"><p className="text-sm leading-relaxed text-slate-600">Small clinic? Start with the owner, reception and doctor panels.</p></div>
+            </div>
+
+            <div className="mt-12 rounded-[2rem] bg-brand-950 p-4 sm:p-8">
+              <div className="px-2 pb-6 pt-2 text-white sm:px-0 sm:pt-0"><h3 className="text-lg font-semibold">Platform team</h3><p className="mt-1 text-sm text-brand-200">For the company that runs the software.</p></div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {["super-owner", "saas-admin", "support", "finance"].map((id) => <RoleCard key={id} id={id} dark />)}
+              </div>
+            </div>
           </div>
         </section>
 
-        <section id="faq" className="bg-canvas py-16 sm:py-24">
+        <section id="faq" className="scroll-mt-20 py-20 sm:py-28">
           <div className={`${wrap} grid gap-8 lg:grid-cols-[1fr_2fr]`}>
             <h2 className={h2}>Common questions</h2>
             <div>
