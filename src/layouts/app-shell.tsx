@@ -1,11 +1,13 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import * as I from "react-icons/lu";
 import type { IconType } from "react-icons";
 import { PANELS, pagesOf } from "@/data/panels";
-import { BRANCHES } from "@/data/demo";
+import { useLookups } from "@/lib/lookups";
+import { LIVE } from "@/lib/config";
+import { post } from "@/lib/http";
 import { useScope, TENANTS } from "@/lib/scope";
 import { useStore } from "@/lib/store";
 import { Avatar, cn } from "@/components/ui";
@@ -29,21 +31,33 @@ function Menu({ label, trigger, children }: { label: string; trigger: ReactNode;
 const item = "block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-brand-50";
 
 export function AppShell({ slug, branch, setBranch, tenant, setTenant, children }: { slug: string; branch: string; setBranch: (b: string) => void; tenant: string; setTenant: (t: string) => void; children: ReactNode }) {
-  const { db, panel, def, me, href, has } = useScope();
-  const { reset } = useStore();
+  const { db, panel, def, me, href, has, allowed } = useScope();
+  const { reset, session, toast } = useStore();
+  const { branches } = useLookups();
+  const leave = async (body: object, to: (r: { panel?: string }) => string) => { try { window.location.assign(to(await post("/api/auth", body))); } catch (e) { toast((e as Error).message, "error"); } };
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [q, setQ] = useState("");
   const page = pagesOf(panel).find((p) => p[0] === slug);
   const noticeHref = has("notifications");
+  // Shared front-desk computers: a signed-in session ends after 30 minutes without activity.
+  useEffect(() => {
+    if (!LIVE) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const restart = () => { clearTimeout(timer); timer = setTimeout(() => leave({ action: "logout" }, () => "/login"), 30 * 60 * 1000); };
+    const events = ["mousedown", "keydown", "touchstart", "scroll"];
+    events.forEach((e) => window.addEventListener(e, restart, { passive: true }));
+    restart();
+    return () => { clearTimeout(timer); events.forEach((e) => window.removeEventListener(e, restart)); };
+  }, []);
   const unread = db.notices.filter((n) => !n.read).length;
 
   // Global search only returns records the active panel is allowed to open.
   const results: { label: string; sub: string; to: string }[] = [];
   const term = q.trim().toLowerCase();
   if (term.length > 1) {
-    for (const p of pagesOf(panel)) if (p[1].toLowerCase().includes(term)) results.push({ label: p[1], sub: "Page", to: href(p[0]) });
+    for (const p of pagesOf(panel)) if (allowed(p[2]) && p[1].toLowerCase().includes(term)) results.push({ label: p[1], sub: "Page", to: href(p[0]) });
     const leadPage = has("leads") ?? has("leadSearch");
     if (leadPage) for (const l of db.leads) if (`${l.name} ${l.phone} ${l.id}`.toLowerCase().includes(term)) results.push({ label: l.name, sub: `${l.id} · ${l.service}`, to: href(has("leadDetail")?.[0] ?? leadPage[0], l.id) });
     if (has("orgs")) for (const o of db.orgs) if (o.name.toLowerCase().includes(term)) results.push({ label: o.name, sub: o.type, to: href(has("orgDetail")?.[0] ?? "organisations", o.id) });
@@ -55,7 +69,7 @@ export function AppShell({ slug, branch, setBranch, tenant, setTenant, children 
       {Object.entries(def.groups).map(([group, pages]) => (
         <div key={group} className="mt-4">
           {!compact && <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-brand-200/60">{group}</p>}
-          {pages.map(([s, label, , icon]) => {
+          {pages.filter((p) => allowed(p[2])).map(([s, label, , icon]) => {
             const Icon = ICONS[icon] ?? I.LuCircle;
             return (
               <Link key={s} href={href(s)} title={label} aria-current={s === slug ? "page" : undefined} onClick={() => setMobile(false)}
@@ -84,9 +98,9 @@ export function AppShell({ slug, branch, setBranch, tenant, setTenant, children 
           <button type="button" aria-label="Open menu" className="rounded-lg p-2 hover:bg-brand-50 lg:hidden" onClick={() => setMobile(true)}><I.LuMenu /></button>
           <button type="button" aria-label="Collapse sidebar" className="hidden rounded-lg p-2 hover:bg-brand-50 lg:block" onClick={() => setCollapsed(!collapsed)}><I.LuPanelLeft /></button>
           {def.area === "org" && <>
-            <select aria-label="Organisation" value={tenant} onChange={(e) => setTenant(e.target.value)} className="hidden h-9 max-w-48 rounded-lg border border-line bg-white px-2 text-sm md:block">{TENANTS.map((t) => <option key={t}>{t}</option>)}</select>
+            <select aria-label="Organisation" value={tenant} onChange={(e) => (LIVE ? leave({ action: "switch-org", orgId: session!.orgs.find((o) => o.name === e.target.value)!.id }, (r) => `/${r.panel}`) : setTenant(e.target.value))} className="hidden h-9 max-w-48 rounded-lg border border-line bg-white px-2 text-sm md:block">{(LIVE ? session!.orgs.map((o) => o.name) : TENANTS).map((t) => <option key={t}>{t}</option>)}</select>
             {def.branch ? <span className="hidden rounded-lg bg-brand-50 px-2.5 py-1.5 text-xs font-medium text-brand-800 sm:block">{def.branch} branch</span> :
-              <select aria-label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)} className="hidden h-9 rounded-lg border border-line bg-white px-2 text-sm sm:block"><option value="">All branches</option>{BRANCHES.map((b) => <option key={b}>{b}</option>)}</select>}
+              <select aria-label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)} className="hidden h-9 rounded-lg border border-line bg-white px-2 text-sm sm:block"><option value="">All branches</option>{branches.map((b) => <option key={b}>{b}</option>)}</select>}
           </>}
           <div className="relative ml-auto min-w-0 max-w-xs flex-1">
             <I.LuSearch className="absolute left-3 top-2.5 text-slate-400" />
@@ -106,10 +120,12 @@ export function AppShell({ slug, branch, setBranch, tenant, setTenant, children 
           <Menu label="User menu" trigger={<><Avatar name={me} /><span className="hidden text-left leading-tight xl:block"><span className="block text-xs font-semibold">{me}</span><span className="block text-[11px] text-slate-500">{def.name}</span></span></>}>
             {(close) => <>
               {has("profile") && <Link href={href("profile")} onClick={close} className={item}>Profile settings</Link>}
+              {LIVE ? <button type="button" className={item} onClick={() => leave({ action: "logout" }, () => "/login")}>Sign out</button> : <>
               <p className="px-3 pb-1 pt-2 text-xs font-semibold text-slate-400">Switch demo panel</p>
               <div className="max-h-52 overflow-y-auto">{Object.entries(PANELS).map(([k, p]) => <Link key={k} href={`/${k}`} onClick={close} className={cn(item, k === panel && "bg-brand-50 font-medium")}>{p.name}</Link>)}</div>
               <button type="button" className={item} onClick={() => { reset(); close(); }}>Reset demo data</button>
               <Link href="/" className={item}>Sign out</Link>
+              </>}
             </>}
           </Menu>
         </header>
@@ -120,7 +136,7 @@ export function AppShell({ slug, branch, setBranch, tenant, setTenant, children 
           </ol>
           {children}
         </main>
-        <footer className="no-print px-6 py-3 text-center text-xs text-slate-400">WEB LEADING INDIA · Recover More. Grow Smarter. · Demo data only</footer>
+        <footer className="no-print px-6 py-3 text-center text-xs text-slate-400">WEB LEADING INDIA · Recover More. Grow Smarter.{!LIVE && " · Demo data only"}</footer>
       </div>
     </div>
   );

@@ -1,0 +1,61 @@
+# Project status (5 December 2026)
+
+## Phase
+Phase 1 (frontend) and Phase 2 (Supabase backend) are **code complete**, built on the owner's modified Phase 1.
+**Not yet done: running on real Next.js and a real Supabase project.** Both need the owner's computer and credentials.
+
+## Architecture
+Next.js App Router. One role-aware route `app/[panel]/[[...slug]]`. A single store interface: demo data in the browser,
+or live data through server routes that call Supabase REST/Auth with the user's token (httpOnly cookies).
+Database RLS decides access. No Supabase SDK, so no new npm packages.
+
+## How it was verified (no Next.js or Supabase available in the build environment)
+Next.js was replaced by small test stand-ins (link, navigation, cookies); the real screens and API route code ran in Chromium.
+| Check | Result |
+|---|---|
+| Migrations 0001–0004 on PostgreSQL 16 with a stub `auth` schema | apply cleanly |
+| Security, permission and money-rule tests | 65/65 pass |
+| Live-mode end-to-end (Supabase, including file storage, replaced by a local stand-in) | 52/52 pass |
+| Live pages across 11 roles | 134 render |
+| Demo pages at 1440, 768, 390 px | 134 each, no console errors or page overflow |
+| Demo click test | 22 table rows and 455 buttons, no errors |
+| New feature checks in demo mode | 53/53 pass |
+| TypeScript | no errors apart from those caused by React and react-dom types being unavailable |
+| `npm install`, `next build`, lint, real Supabase connection and storage | **NOT RUN** |
+
+## Added on 5 December
+- Report builder with date filters (12 organisation reports), CSV and print.
+- Revenue Intelligence views: leakage, pending, collections, lost, recovered, branches, staff.
+- Separate dashboards for Owner, Clinic Admin and Branch Manager; separate platform analytics, SaaS overview, payment records and support reports.
+- Staff role and branch change, patient editing, refunds, new plans, subscription charges.
+- Enforced module permissions and feature switches (migration 0004).
+- Manual WhatsApp, SMS and email reminders; Documents screen with private storage; invoice and receipt PDF download; idle sign-out.
+- Fixed: a refunded late payment no longer counts as recovered revenue; payment totals are net of refunds.
+
+## Fixed in this round
+- Lead rows (Owner, Clinic Admin, Branch Manager) did not open the lead.
+- Ticket search results for Super Owner and SaaS Admin did not open the ticket.
+
+## Database and Supabase status
+Migrations written and tested locally. **Not applied to any Supabase project. Connectivity not confirmed.**
+
+## Known limits
+- No automatic reminders (needs an SMS/WhatsApp/email provider and a scheduler). Staff send them with one click.
+- No two-step verification and no payment gateway.
+- Plan limits on users, branches and storage are shown but not enforced.
+- Permissions switch whole modules per role, not individual people or actions.
+- Notifications are created only for new appointments and assigned tasks; "read" is shared for organisation-wide notices.
+- PDF download covers Latin characters only; browser Print handles other scripts.
+- Not used from the requested stack: shadcn/ui, Recharts, TanStack Table, React Hook Form, lucide-react (package installs were unavailable). No Edge Functions.
+- Live mode loads up to 20,000 rows per table into the browser; add server pagination before large volumes.
+- The public landing page text was written for demo mode; review it before going live.
+- Login rate limiting relies on Supabase Auth.
+
+## Next task
+1. `npm install`, `npm run typecheck`, `npm run build` on your computer. Report any error text.
+2. Create the Supabase project and follow README steps.
+3. Test one user per role with fictional data before any real patient data.
+
+## Commands
+    npm install
+    npm run dev

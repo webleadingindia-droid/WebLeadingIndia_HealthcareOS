@@ -39,12 +39,12 @@ export const PANELS: Record<string, Panel> = {
     Growth: [org.leads, org.patients, org.followups, org.appts, ["services", "Services", "services", "layers"], ["conversions", "Treatment Conversions", "conversions", "columns"]],
     Billing: [["invoices", "Invoices", "invoices", "file"], ["payments", "Payments", "payments", "card"]],
     Team: [["staff", "Staff", "staff", "users"], ["branches", "Branches", "branches", "building"], org.tasks, org.notices],
-    Administration: [["subscription", "Subscription", "mySubscription", "repeat"], ["settings", "Organisation Settings", "orgSettings", "settings"], ["users", "User Management", "orgUsers", "shield"], ["permissions", "Permissions", "permissions", "lock"], profile],
+    Administration: [["subscription", "Subscription", "mySubscription", "repeat"], ["settings", "Organisation Settings", "orgSettings", "settings"], ["users", "User Management", "orgUsers", "shield"], ["permissions", "Permissions", "permissions", "lock"], ["documents", "Documents", "documents", "file"], profile],
   } },
   clinic: { name: "Clinic Admin", user: "Sunita Iyer", area: "org", blurb: "Daily clinic operations", groups: {
     Operations: [["", "Clinic Dashboard", "clinicDashboard", "grid"], ["leads", "Lead Management", "leads", "target"], ["patients", "Patient Management", "patients", "users"], ["follow-ups", "Follow-up Management", "followups", "phone"], ["appointments", "Appointments", "appointments", "calendar"], ["conversions", "Service Conversion", "conversions", "columns"]],
     Finance: [["invoices", "Invoices", "invoices", "file"], ["payments", "Payments", "payments", "card"], ["revenue", "Revenue Reports", "revenueReports", "chart"]],
-    Management: [["staff", "Staff Management", "staff", "users"], ["branches", "Branch Management", "branches", "building"], ["tasks", "Task Management", "tasks", "check"], org.notices, ["settings", "Clinic Settings", "orgSettings", "settings"]],
+    Management: [["staff", "Staff Management", "staff", "users"], ["branches", "Branch Management", "branches", "building"], ["tasks", "Task Management", "tasks", "check"], org.notices, ["documents", "Documents", "documents", "file"], ["settings", "Clinic Settings", "orgSettings", "settings"]],
   } },
   branch: { name: "Branch Manager", user: "Deepak Shah", area: "org", branch: "Andheri", blurb: "One branch: pipeline, team and collections", groups: {
     Branch: [["", "Branch Dashboard", "branchDashboard", "grid"], ["leads", "Branch Leads", "leads", "target"], ["patients", "Patient Overview", "patients", "users"], org.followups, org.appts],
@@ -64,7 +64,7 @@ export const PANELS: Record<string, Panel> = {
   } },
   billing: { name: "Finance Staff", user: "Manoj Gupta", area: "org", blurb: "Invoices, payments and receipts", groups: {
     Billing: [["", "Finance Dashboard", "billingDashboard", "grid"], ["invoices", "Invoices", "invoices", "file"], ["create-invoice", "Create Invoice", "createInvoice", "plus"], ["payments", "Payments", "payments", "card"], ["record-payment", "Record Payment", "recordPayment", "rupee"]],
-    Collections: [["outstanding", "Outstanding", "outstanding", "alert"], ["history", "Payment History", "paymentHistory", "list"], ["receipts", "Receipts", "receipts", "file"], ["reports", "Financial Reports", "financialReports", "chart"], profile],
+    Collections: [["outstanding", "Outstanding", "outstanding", "alert"], ["history", "Payment History", "paymentHistory", "list"], ["receipts", "Receipts", "receipts", "file"], ["reports", "Financial Reports", "financialReports", "chart"], ["documents", "Documents", "documents", "file"], profile],
   } },
 };
 export const pagesOf = (key: string): PageDef[] => Object.values(PANELS[key].groups).flat();

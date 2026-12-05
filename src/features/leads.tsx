@@ -6,7 +6,9 @@ import { LuPlus, LuUpload, LuPencil, LuPhone, LuTriangleAlert } from "react-icon
 import type { Lead, LeadStatus, Patient } from "@/types";
 import { useScope } from "@/lib/scope";
 import { useStore, newId } from "@/lib/store";
-import { BRANCHES, COUNSELLORS, LOST_REASONS, SERVICES, SOURCES } from "@/data/demo";
+import { LOST_REASONS, SOURCES } from "@/data/demo";
+import { useLookups } from "@/lib/lookups";
+import { LIVE } from "@/lib/config";
 import { Badge, Button, Card, Details, Empty, Modal, PageHeader, Avatar } from "@/components/ui";
 import { DataTable } from "@/components/data-table";
 import { Form, inputClass, type Field } from "@/components/form";
@@ -18,11 +20,12 @@ export const phoneKey = (p: string) => p.replace(/\D/g, "").slice(-10);
 export function useLeadForm() {
   const { db: all, add } = useStore();
   const { branch, me, panel, tenant } = useScope();
+  const { branches, counsellors, services } = useLookups();
   const fields: Field[] = [
     { name: "name", label: "Patient name" }, { name: "phone", label: "Phone", type: "tel" }, { name: "email", label: "Email", type: "email", optional: true },
-    { name: "source", label: "Lead source", type: "select", options: SOURCES }, { name: "service", label: "Interested service", type: "select", options: SERVICES.map((s) => s[0]) },
-    { name: "counsellor", label: "Assigned counsellor", type: "select", options: panel === "counsellor" ? [me] : COUNSELLORS },
-    { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : BRANCHES },
+    { name: "source", label: "Lead source", type: "select", options: SOURCES }, { name: "service", label: "Interested service", type: "select", options: services },
+    { name: "counsellor", label: "Assigned counsellor", type: "select", options: panel === "counsellor" ? [me] : counsellors, optional: LIVE && panel !== "counsellor" },
+    { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : branches },
     { name: "status", label: "Lead status", type: "select", options: STATUSES }, { name: "priority", label: "Priority", type: "select", options: ["High", "Medium", "Low"] },
     { name: "value", label: "Estimated package value (₹)", type: "number" }, { name: "nextFollowup", label: "Next follow-up", type: "date", optional: true },
     { name: "notes", label: "Notes", type: "textarea", optional: true },
@@ -44,6 +47,7 @@ export function useLeadForm() {
 }
 
 export function Leads() {
+  const lists = useLookups();
   const { db, href, has, tenant } = useScope();
   const { toast } = useStore();
   const form = useLeadForm();
@@ -64,7 +68,7 @@ export function Leads() {
       const name = r["patient name"] || r.name, phone = phoneKey(r.phone ?? "");
       if (!name || !/^[6-9]\d{9}$/.test(phone) || seen.has(phone) || form.duplicate(phone)) { skipped++; continue; }
       seen.add(phone);
-      const made = form.create({ name: name.slice(0, 200), phone, email: r.email ?? "", source: r["lead source"] || r.source || "Website", service: r["interested service"] || r.service || SERVICES[0][0], counsellor: form.defaults.counsellor || COUNSELLORS[0], branch: form.defaults.branch || BRANCHES[0], status: "New", priority: "Medium", value: Math.max(0, Number(r.value) || 0), nextFollowup: "", notes: "Imported" });
+      const made = form.create({ name: name.slice(0, 200), phone, email: r.email ?? "", source: r["lead source"] || r.source || "Website", service: r["interested service"] || r.service || lists.services[0] || "", counsellor: form.defaults.counsellor || (LIVE ? "" : lists.counsellors[0]), branch: form.defaults.branch || lists.branches[0] || "", status: "New", priority: "Medium", value: Math.max(0, Number(r.value) || 0), nextFollowup: "", notes: "Imported" });
       made ? ok++ : skipped++;
     }
     toast(`Imported ${ok}, skipped ${skipped} (invalid or duplicate)`);
@@ -98,6 +102,7 @@ export function Leads() {
 }
 
 export function LeadView({ id }: { id: string }) {
+  const { counsellors } = useLookups();
   const { db, panel } = useScope();
   const { update, add, toast } = useStore();
   const lead = db.leads.find((l) => l.id === id);
@@ -125,7 +130,7 @@ export function LeadView({ id }: { id: string }) {
         <Details items={[["Lead ID", lead.id], ["Phone", lead.phone], ["Email", lead.email], ["Source", lead.source], ["Interested service", lead.service], ["Estimated value", inr(lead.value)], ["Branch", lead.branch], ["Priority", lead.priority], ["Next follow-up", date(lead.nextFollowup)], ["Lost reason", lead.lostReason], ["Notes", lead.notes]]} />
         <div className="mt-5 grid gap-3 border-t border-line pt-4 sm:grid-cols-2">
           <label className="text-xs font-medium text-slate-600">Status<select className={`${inputClass} mt-1`} value={lead.status} onChange={(e) => setStatus(e.target.value as LeadStatus)}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select></label>
-          <label className="text-xs font-medium text-slate-600">Assigned counsellor<select className={`${inputClass} mt-1`} disabled={panel === "counsellor"} value={lead.counsellor} onChange={(e) => { update("leads", id, { counsellor: e.target.value }); toast("Lead reassigned"); }}>{COUNSELLORS.map((s) => <option key={s}>{s}</option>)}</select></label>
+          <label className="text-xs font-medium text-slate-600">Assigned counsellor<select className={`${inputClass} mt-1`} disabled={panel === "counsellor"} value={lead.counsellor} onChange={(e) => { update("leads", id, { counsellor: e.target.value }); toast("Lead reassigned"); }}>{[...new Set([lead.counsellor, ...counsellors])].map((s) => <option key={s}>{s}</option>)}</select></label>
           {lead.status === "Lost" && <label className="text-xs font-medium text-slate-600">Lost reason<select className={`${inputClass} mt-1`} value={lead.lostReason} onChange={(e) => update("leads", id, { lostReason: e.target.value })}>{LOST_REASONS.map((s) => <option key={s}>{s}</option>)}</select></label>}
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
@@ -208,30 +213,44 @@ export function LeadSearch() {
 }
 
 export function Patients({ registerOnly }: { registerOnly?: boolean }) {
+  const { branches } = useLookups();
   const { db, branch, panel, tenant } = useScope();
   const { db: all, add, toast } = useStore();
   const [adding, setAdding] = useState(false);
   const [view, setView] = useState<Patient | null>(null);
+  const [editing, setEditing] = useState(false);
+  const { update } = useStore();
   const canAdd = panel !== "doctor" && !tenant.includes("(new)");
+  const canEdit = canAdd && ["owner", "clinic", "branch", "reception"].includes(panel);
+  const fields: Field[] = [
+    { name: "name", label: "Full name" }, { name: "phone", label: "Phone", type: "tel" }, { name: "email", label: "Email", type: "email", optional: true },
+    { name: "gender", label: "Gender", type: "select", options: ["Female", "Male", "Other", "Prefer not to say"] }, { name: "age", label: "Age", type: "number" },
+    { name: "city", label: "City", optional: true }, { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : branches },
+  ];
+  // Appointments and invoices refer to the patient by name, so a name in use stays fixed.
+  const nameLocked = !!view && (db.appointments.some((a) => a.patient === view.name) || db.invoices.some((i) => i.patient === view.name));
   const form = (
-    <Form resetOnSubmit submit="Register patient" onCancel={registerOnly ? undefined : () => setAdding(false)} fields={[
-      { name: "name", label: "Full name" }, { name: "phone", label: "Phone", type: "tel" }, { name: "email", label: "Email", type: "email", optional: true },
-      { name: "gender", label: "Gender", type: "select", options: ["Female", "Male", "Other", "Prefer not to say"] }, { name: "age", label: "Age", type: "number" },
-      { name: "city", label: "City", optional: true }, { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : BRANCHES },
-    ]} initial={{ branch }} check={(v): Record<string, string> => (all.patients.some((p) => phoneKey(p.phone) === v.phone && p.name.toLowerCase() === v.name.toLowerCase()) ? { name: "This patient is already registered" } : v.age > 120 ? { age: "Enter a valid age" } : {})}
+    <Form resetOnSubmit submit="Register patient" onCancel={registerOnly ? undefined : () => setAdding(false)} fields={fields} initial={{ branch }} check={(v): Record<string, string> => (all.patients.some((p) => phoneKey(p.phone) === v.phone && p.name.toLowerCase() === v.name.toLowerCase()) ? { name: "This patient is already registered" } : v.age > 120 ? { age: "Enter a valid age" } : {})}
       onSubmit={(v) => { if (tenant.includes("(new)")) return toast("This demo organisation is read-only", "error"); add("patients", { ...v, id: newId("PT"), registered: TODAY }); toast("Patient registered"); setAdding(false); }} />
   );
   if (registerOnly) return <><PageHeader title="Patient registration" description="Collect only what the visit needs." /><Card className="max-w-3xl">{form}</Card></>;
   return (
     <>
       <PageHeader title="Patients" description="Contact and registration details only. No clinical records are kept here." actions={canAdd && <Button onClick={() => setAdding(true)}><LuPlus />Register patient</Button>} />
-      <DataTable rows={db.patients} onRow={setView} exportName={panel === "doctor" ? undefined : "patients"} columns={[
+      <DataTable rows={db.patients} onRow={(p) => { setView(p); setEditing(false); }} exportName={panel === "doctor" ? undefined : "patients"} columns={[
         { key: "name", label: "Name" }, { key: "id", label: "Patient ID" }, { key: "phone", label: "Phone" }, { key: "gender", label: "Gender", filter: true },
         { key: "age", label: "Age", right: true }, { key: "branch", label: "Branch", filter: true }, { key: "registered", label: "Registered", render: (p) => date(p.registered) },
       ]} />
       <Modal open={adding} title="Register patient" onClose={() => setAdding(false)} drawer>{form}</Modal>
       <Modal open={!!view} title="Patient overview" onClose={() => setView(null)} drawer>
-        {view && <div className="space-y-5">
+        {view && editing && <>
+          {nameLocked && <p className="mb-3 text-xs text-slate-500">The name is used on appointments or invoices, so it cannot be changed.</p>}
+          <Form key={view.id} initial={view} submit="Save changes" onCancel={() => setEditing(false)} fields={fields.filter((f) => !nameLocked || f.name !== "name")}
+            check={(v): Record<string, string> => (v.age > 120 ? { age: "Enter a valid age" } : all.patients.some((p) => p.id !== view.id && phoneKey(p.phone) === v.phone && p.name.toLowerCase() === (v.name ?? view.name).toLowerCase()) ? { phone: "Another record has this name and number" } : {})}
+            onSubmit={(v) => { update("patients", view.id, v); setView({ ...view, ...v }); setEditing(false); toast("Patient updated"); }} />
+        </>}
+        {view && !editing && <div className="space-y-5">
+          {canEdit && <div className="flex justify-end"><Button size="sm" variant="outline" onClick={() => setEditing(true)}><LuPencil />Edit details</Button></div>}
           <Details items={[["Name", view.name], ["Patient ID", view.id], ["Phone", view.phone], ["Email", view.email], ["Gender", view.gender], ["Age", view.age || ""], ["City", view.city], ["Branch", view.branch]]} />
           <div><h3 className="mb-2 text-sm font-semibold">Appointments</h3>
             {db.appointments.filter((a) => a.patient === view.name).slice(0, 6).map((a) => <p key={a.id} className="flex justify-between border-t border-line py-2 text-sm"><span>{date(a.date)} {a.time} · {a.doctor}</span><Badge>{a.status}</Badge></p>)}

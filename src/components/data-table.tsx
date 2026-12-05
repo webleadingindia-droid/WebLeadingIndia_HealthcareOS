@@ -1,5 +1,6 @@
 "use client";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { LuArrowUp, LuArrowDown, LuSearch, LuDownload } from "react-icons/lu";
 import { Button, Empty } from "./ui";
 import { inputClass } from "./form";
@@ -14,6 +15,13 @@ export function DataTable<T extends { id: string }>({ rows, columns, onRow, acti
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
   const [page, setPage] = useState(0);
+  // Printing includes every filtered row, not just the page on screen.
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    const before = () => flushSync(() => setPrinting(true)), after = () => setPrinting(false);
+    window.addEventListener("beforeprint", before); window.addEventListener("afterprint", after);
+    return () => { window.removeEventListener("beforeprint", before); window.removeEventListener("afterprint", after); };
+  }, []);
   const val = (r: T, c: Column<T>) => (c.value ? c.value(r) : ((r as Record<string, unknown>)[c.key] as string | number) ?? "");
 
   const shown = useMemo(() => {
@@ -30,7 +38,7 @@ export function DataTable<T extends { id: string }>({ rows, columns, onRow, acti
 
   const pages = Math.max(1, Math.ceil(shown.length / pageSize));
   const current = Math.min(page, pages - 1);
-  const slice = shown.slice(current * pageSize, (current + 1) * pageSize);
+  const slice = printing ? shown : shown.slice(current * pageSize, (current + 1) * pageSize);
 
   return (
     <div className="rounded-xl border border-line bg-white shadow-sm">

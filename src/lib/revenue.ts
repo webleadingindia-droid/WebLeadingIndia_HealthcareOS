@@ -12,10 +12,19 @@ export function invoiceStatus(i: Invoice, payments: Payment[]) {
   if (i.due < TODAY) return "Overdue";
   return paidOn(i, payments) > 0 ? "Partial" : "Unpaid";
 }
-/** Recovered revenue = money actually received after an invoice's due date. Each item is an auditable payment record. */
+export const signed = (p: Payment) => (p.kind === "Refund" ? -p.amount : p.amount);
+/** Recovered revenue = money received after an invoice's due date and not refunded. Each item is an auditable payment record. */
 export function recoveries(db: Pick<DB, "invoices" | "payments">) {
-  const byId = new Map(db.invoices.map((i) => [i.id, i]));
-  return db.payments.filter((p) => p.kind === "Payment" && byId.has(p.invoiceId) && p.date > byId.get(p.invoiceId)!.due).map((p) => ({ ...p, invoice: byId.get(p.invoiceId)! }));
+  return db.invoices.flatMap((invoice) => {
+    const own = db.payments.filter((p) => p.invoiceId === invoice.id);
+    let refunded = sum(own.filter((p) => p.kind === "Refund"), (p) => p.amount);
+    // A refund is taken from the latest late receipts first.
+    return own.filter((p) => p.kind === "Payment" && p.date > invoice.due).sort((a, b) => b.date.localeCompare(a.date)).flatMap((p) => {
+      const cut = Math.min(refunded, p.amount);
+      refunded -= cut;
+      return p.amount > cut ? [{ ...p, amount: p.amount - cut, invoice }] : [];
+    });
+  });
 }
 export function revenue(db: DB) {
   const live = db.invoices.filter((i) => !i.cancelled);

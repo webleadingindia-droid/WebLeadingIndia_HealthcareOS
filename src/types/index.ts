@@ -6,7 +6,7 @@ export type CaseStage = "Interested" | "Consultation" | "Proposed" | "Pending De
 export interface Row { id: string }
 export interface Org extends Row { name: string; type: string; city: string; plan: string; status: "Active" | "Trial" | "Expired" | "Suspended" | "Pending"; users: number; branches: number; mrr: number; storageGb: number; joined: string; owner: string; email: string }
 export interface Branch extends Row { name: string; city: string; phone: string; manager: string; status: "Active" | "Inactive" }
-export interface Staff extends Row { name: string; email: string; role: string; branch: string; status: "Active" | "Invited" | "Disabled"; lastActive: string }
+export interface Staff extends Row { name: string; email: string; role: string; branch: string; status: "Active" | "Invited" | "Disabled"; lastActive: string; org?: string }
 export interface Lead extends Row { name: string; phone: string; email: string; source: string; service: string; counsellor: string; branch: string; status: LeadStatus; priority: Priority; value: number; nextFollowup: string; notes: string; created: string; lostReason?: string }
 export interface Patient extends Row { name: string; phone: string; email: string; gender: string; age: number; city: string; branch: string; registered: string; leadId?: string }
 export interface Followup extends Row { leadId: string; patient: string; staff: string; branch: string; date: string; time: string; channel: string; status: "Open" | "Done"; outcome: string; notes: string }
@@ -29,3 +29,5 @@ export interface DB {
   flags: Record<string, boolean>;
 }
 export type Collection = Exclude<keyof DB, "flags">;
+
+export interface Session { userId: string; name: string; email: string; panel: string; orgId: string; orgName: string; orgs: { id: string; name: string }[]; branch: string }

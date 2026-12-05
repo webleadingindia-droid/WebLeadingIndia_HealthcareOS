@@ -5,7 +5,7 @@ import { LuChevronLeft, LuChevronRight, LuPlus } from "react-icons/lu";
 import type { Appointment, ApptStatus, Followup } from "@/types";
 import { useScope } from "@/lib/scope";
 import { useStore, newId } from "@/lib/store";
-import { BRANCHES, DOCTORS, SERVICES } from "@/data/demo";
+import { useLookups } from "@/lib/lookups";
 import { Badge, Button, Card, Confirm, Details, Empty, Modal, PageHeader, Stat, Stats, Tabs, cn } from "@/components/ui";
 import { DataTable } from "@/components/data-table";
 import { Form, inputClass } from "@/components/form";
@@ -45,15 +45,16 @@ const Pager = ({ label, onPrev, onNext, onToday }: { label: string; onPrev: () =
 );
 
 export function BookingForm({ onDone, initialDate }: { onDone?: () => void; initialDate?: string }) {
+  const { branches, doctors, departments } = useLookups();
   const { db, branch, me, panel, tenant } = useScope();
   const { db: all, add, toast } = useStore();
   const names = [...new Set([...db.patients.map((p) => p.name), ...db.leads.map((l) => l.name)])].sort();
   return (
     <Form resetOnSubmit submit="Book appointment" onCancel={onDone} initial={{ branch, date: initialDate ?? TODAY, doctor: panel === "doctor" ? me : "", type: "Consultation" }} fields={[
       { name: "patient", label: "Patient / enquiry", type: "select", options: names },
-      { name: "doctor", label: "Doctor", type: "select", options: panel === "doctor" ? [me] : DOCTORS },
-      { name: "department", label: "Department", type: "select", options: [...new Set(SERVICES.map((s) => s[1]))] },
-      { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : BRANCHES },
+      { name: "doctor", label: "Doctor", type: "select", options: panel === "doctor" ? [me] : doctors },
+      { name: "department", label: "Department", type: "select", options: departments },
+      { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : branches },
       { name: "date", label: "Date", type: "date" }, { name: "time", label: "Time", type: "time" },
       { name: "type", label: "Type", type: "select", options: ["Consultation", "Review", "Procedure"] },
     ]} check={(v): Record<string, string> => v.date < TODAY ? { date: "Choose today or a future date" } : all.appointments.some((a) => a.doctor === v.doctor && a.date === v.date && a.time === v.time && a.status !== "Cancelled") ? { time: "This doctor already has a booking at that time" } : {}}
@@ -92,6 +93,7 @@ const ApptRow = ({ a }: { a: Appointment }) => (
 );
 
 export function Appointments() {
+  const { doctors } = useLookups();
   const { db, panel } = useScope();
   const [mode, setMode] = useState<"Day" | "Week" | "Month">("Day");
   const [cursor, setCursor] = useState(TODAY);
@@ -103,7 +105,7 @@ export function Appointments() {
   return (
     <>
       <PageHeader title={panel === "doctor" ? "My appointments" : "Appointments"} actions={<>
-        {panel !== "doctor" && <select aria-label="Doctor" className={`${inputClass} !w-48`} value={doctor} onChange={(e) => setDoctor(e.target.value)}><option value="">All doctors</option>{DOCTORS.map((d) => <option key={d}>{d}</option>)}</select>}
+        {panel !== "doctor" && <select aria-label="Doctor" className={`${inputClass} !w-48`} value={doctor} onChange={(e) => setDoctor(e.target.value)}><option value="">All doctors</option>{doctors.map((d) => <option key={d}>{d}</option>)}</select>}
         {panel !== "doctor" && <Button onClick={() => setBooking(true)}><LuPlus />Book appointment</Button>}
       </>} />
       <Tabs tabs={["Day", "Week", "Month"] as const} value={mode} onChange={setMode} />

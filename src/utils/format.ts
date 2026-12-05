@@ -1,5 +1,7 @@
-/** Fixed "today" so demo data is identical on server and client. Replace with the real clock in Phase 2. */
-export const TODAY = "2026-12-03";
+import { LIVE } from "@/lib/config";
+
+/** Live mode uses the India calendar date. The demo is pinned so its data stays identical on server and client. */
+export const TODAY = LIVE ? new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : "2026-12-03";
 
 export function addDays(iso: string, n: number): string {
   const d = new Date(`${iso}T00:00:00Z`);
