@@ -11,6 +11,7 @@ import { post } from "@/lib/http";
 import { useScope, TENANTS } from "@/lib/scope";
 import { useStore } from "@/lib/store";
 import { Avatar, cn } from "@/components/ui";
+import { TODAY } from "@/utils/format";
 
 const ICONS: Record<string, IconType> = {
   grid: I.LuLayoutDashboard, chart: I.LuChartColumn, activity: I.LuActivity, building: I.LuBuilding2, plus: I.LuCirclePlus, info: I.LuInfo, inbox: I.LuInbox, repeat: I.LuRepeat, layers: I.LuLayers, rupee: I.LuIndianRupee, card: I.LuCreditCard, shield: I.LuShield, users: I.LuUsers, ticket: I.LuTicket, database: I.LuDatabase, toggle: I.LuToggleRight, list: I.LuList, lock: I.LuLock, settings: I.LuSettings, user: I.LuUser, flag: I.LuFlag, columns: I.LuColumns3, check: I.LuSquareCheck, alert: I.LuTriangleAlert, undo: I.LuUndo2, file: I.LuFileText, target: I.LuTarget, phone: I.LuPhone, calendar: I.LuCalendar, bell: I.LuBell, search: I.LuSearch,
@@ -84,8 +85,8 @@ export function AppShell({ slug, branch, setBranch, tenant, setTenant, children 
   );
   const brand = (compact: boolean) => (
     <Link href="/" className="flex h-14 items-center gap-2.5 border-b border-white/10 px-4 text-white">
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-500"><I.LuTrendingUp /></span>
-      {!compact && <span className="leading-tight"><b className="block text-[11px] tracking-wide">WEB LEADING INDIA</b><span className="text-[11px] text-brand-200">Healthcare Revenue OS</span></span>}
+      {def.area === "org" && LIVE && session?.logo ? <img src={session.logo} alt="" className="h-8 w-8 shrink-0 rounded-lg bg-white object-contain" /> : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-500"><I.LuTrendingUp /></span>}
+      {!compact && <span className="leading-tight"><b className="block max-w-36 truncate text-[11px] tracking-wide">{def.area === "org" && LIVE && session ? session.orgName.toUpperCase() : "WEB LEADING INDIA"}</b><span className="text-[11px] text-brand-200">Healthcare Revenue OS</span></span>}
     </Link>
   );
 
@@ -130,6 +131,7 @@ export function AppShell({ slug, branch, setBranch, tenant, setTenant, children 
           </Menu>
         </header>
         <main className="mx-auto w-full max-w-[1400px] flex-1 p-4 sm:p-6">
+          {LIVE && def.area === "org" && session?.expiresOn && (() => { const left = Math.round((Date.parse(session.expiresOn) - Date.parse(TODAY)) / 86_400_000); return left <= 7 ? <p role="status" className="no-print mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">Your subscription ends {left <= 0 ? "today" : `in ${left} day(s)`}. Please renew to avoid losing access.</p> : null; })()}
           <ol aria-label="Breadcrumb" className="no-print mb-3 flex items-center gap-1.5 text-xs text-slate-500">
             <li><Link href={href("")} className="hover:text-brand-700">{def.name}</Link></li>
             {slug && <><I.LuChevronRight /><li aria-current="page" className="font-medium text-ink">{page?.[1]}</li></>}

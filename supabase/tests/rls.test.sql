@@ -162,4 +162,118 @@ select expect('suspended organisation is locked out', (select count(*) from lead
 reset role; set role anon;
 select denied('anonymous cannot read', $q$select * from leads$q$);
 reset role;
+
+-- 0005: limits, expiry, plan modules, branding, tickets, website enquiries
+reset role;
+update organisations set status = 'Active' where id = 'orgA';
+select expect('plan switches off modules it does not include', (select count(*) from app_settings where scope='orgA' and key='feature:Advanced Reports' and value='false') = 1);
+update organisations set max_branches = 2, max_users = 8 where id = 'orgA';
+set role authenticated;
+select act('ownerA@t.test');
+select denied('branch limit', $q$insert into branches (organisation_id,id,name) values ('orgA','b3','East')$q$);
+insert into branches (organisation_id,id,name,status) values ('orgA','b3','East','Inactive');
+select denied('branch limit on re-activation', $q$update branches set status='Active' where id='b3'$q$);
+select denied('owner cannot raise own limit', $q$update organisations set max_branches = 99 where id='orgA'$q$);
+reset role;
+insert into auth.users (email) values ('extra@t.test');
+select denied('user limit applies even to the server key', $q$insert into user_roles (organisation_id,user_id,role_key) select 'orgA', id, 'billing' from profiles where email='extra@t.test'$q$);
+update user_roles set status='Disabled' where user_id = (select id from profiles where email='billA@t.test');
+insert into user_roles (organisation_id,user_id,role_key) select 'orgA', id, 'billing' from profiles where email='extra@t.test';
+select denied('re-enabling over the limit', $q$update user_roles set status='Active' where user_id = (select id from profiles where email='billA@t.test')$q$);
+
+update organisations set expires_on = app.today() - 1 where id = 'orgA';
+set role authenticated;
+select act('ownerA@t.test');
+select expect('expired organisation is locked out', (select count(*) from leads) = 0);
+select expect('expired shows as Expired', (select status from platform_organisations() where id='orgA') = 'Expired');
+reset role;
+insert into subscriptions (organisation_id,plan,amount,due) values ('orgA','Growth',7999,app.today());
+update subscriptions set status='Paid' where organisation_id='orgA';
+select expect('paid charge extends access by a month', (select expires_on from organisations where id='orgA') = (app.today() + interval '1 month')::date);
+set role authenticated;
+select act('ownerA@t.test');
+select expect('access returns after payment', (select count(*) from leads) > 0);
+
+reset role;
+insert into organisations (id,name,type,plan,status) values ('orgT','Trial Org','Hospital','Starter','Trial');
+select expect('trial gets an end date', (select expires_on from organisations where id='orgT') = app.today() + 14);
+select expect('starter has no invoicing', (select count(*) from app_settings where scope='orgT' and key='feature:Invoicing') = 1);
+update organisations set plan='Enterprise' where id='orgT';
+select expect('upgrade switches everything on', (select count(*) from app_settings where scope='orgT' and key like 'feature:%') = 0);
+update subscription_plans set modules = array['Leads'] where name='Enterprise';
+select expect('editing a plan updates its organisations', (select count(*) from app_settings where scope='orgT' and key like 'feature:%') = 4);
+
+set role authenticated;
+select act('ownerA@t.test');
+select set_branding('orgA', 'data:image/jpeg;base64,AAAA', 'Road 1', '9000000000');
+select expect('owner saves branding', (select logo from organisations where id='orgA') like 'data:image/jpeg%');
+select denied('owner cannot brand another organisation', $q$select set_branding('orgB','', 'x','y')$q$);
+insert into support_tickets (organisation_id,id,subject,category,priority,status,assignee,messages) values ('orgA','T1','Help','Access','Low','Resolved','Someone','[{"from":"Fake","text":"Cannot open"}]');
+select expect('clinic ticket starts open and unassigned', (select status || '/' || assignee from support_tickets where id='T1') = 'Open/');
+select expect('sender name comes from the account', (select messages->0->>'from' from support_tickets where id='T1') = 'Owner A');
+select reply_ticket('T1', 'Any update?');
+select expect('reply added', (select jsonb_array_length(messages) from support_tickets where id='T1') = 2);
+select denied('clinic cannot change ticket status', $q$update support_tickets set status='In progress' where id='T1'$q$);
+select act('ownerB@t.test');
+select denied('other tenant cannot reply', $q$select reply_ticket('T1','x')$q$);
+select expect('other tenant sees no ticket', (select count(*) from support_tickets) = 0);
+select act('recA@t.test');
+select expect('reception sees no tickets', (select count(*) from support_tickets) = 0);
+
+reset role; set role anon;
+select website_enquiry('Visitor','Clinic','9000000010','','Pune','Call me');
+select denied('anonymous cannot read enquiries', $q$select * from website_enquiries$q$);
+select denied('anonymous cannot read organisations', $q$select * from organisations$q$);
+select expect('login brand exposes name only for a known code', (select count(*) from login_brand('nope')) = 0);
+select denied('anonymous cannot call other functions', $q$select * from platform_organisations()$q$);
+reset role; set role authenticated;
+select act('super@t.test');
+select expect('platform reads website enquiries', (select count(*) from website_enquiries) = 1);
+select act('ownerA@t.test');
+select expect('organisations cannot read website enquiries', (select count(*) from website_enquiries) = 0);
+reset role;
+
+-- 0006: invoice view and working sets
+reset role;
+update organisations set status='Active', expires_on=null where id='orgA';
+set role authenticated;
+select act('ownerA@t.test');
+insert into invoices (organisation_id,id,patient,lead_id,service,branch,date,due,amount,discount,tax_rate) values
+  ('orgA','x','Test One','L1','IVF','North',app.today()-400,app.today()-390,7000,100,18),
+  ('orgA','x','Test One','L1','IVF','North',app.today()-400,app.today()-390,7001,0,0),
+  ('orgA','x','Test One','L1','IVF','North',app.today()-400,app.today()-390,7002,0,0);
+select (select id from invoices where amount=7000) as o1, (select id from invoices where amount=7001) as o2, (select id from invoices where amount=7002) as o3 \gset
+insert into payments (organisation_id,id,invoice_id,date,amount,method,kind) values
+  ('orgA','PO1',:'o1',app.today()-399,500,'UPI','Payment'),
+  ('orgA','PO2',:'o2',app.today()-399,7001,'UPI','Payment'),
+  ('orgA','PO3',:'o3',app.today()-399,7002,'UPI','Payment');
+insert into payments (organisation_id,id,invoice_id,date,amount,method,kind) values ('orgA','PO4',:'o3',app.today()-1,100,'UPI','Refund');
+select expect('view total matches the app rule', (select total from invoice_view where id=:'o1') = 8142);
+select expect('view balance and status', (select balance::int||'/'||status from invoice_view where id=:'o1') = '7642/Overdue');
+select expect('refund reduces paid', (select paid from invoice_view where id=:'o3') = 6902);
+select expect('working set keeps open invoice', (select count(*) from working_invoices('orgA', app.today()-190) where id=:'o1') = 1);
+select expect('working set keeps old invoice that had a recent refund', (select count(*) from working_invoices('orgA', app.today()-190) where id=:'o3') = 1);
+select expect('working set drops old closed invoice', (select count(*) from working_invoices('orgA', app.today()-190) where id=:'o2') = 0);
+select expect('working payments are complete for kept invoices', (select count(*) from working_payments('orgA', app.today()-190) where invoice_id=:'o3') = 2);
+select act('ownerB@t.test');
+select expect('other tenant cannot read invoice view rows', (select count(*) from invoice_view) = 0);
+
+-- Permission memory inside one transaction must never be stale.
+select act('ownerA@t.test');
+begin;
+select expect('owner sees leads inside the transaction', (select count(*) from leads where organisation_id='orgA') > 0);
+reset role;
+update organisations set status='Suspended' where id='orgA';
+set role authenticated;
+select act('ownerA@t.test');
+select expect('suspension is seen at once, same transaction', (select count(*) from leads where organisation_id='orgA') = 0);
+reset role;
+update organisations set status='Active' where id='orgA';
+set role authenticated;
+select act('ownerA@t.test');
+select expect('reactivation is seen at once, same transaction', (select count(*) from leads where organisation_id='orgA') > 0);
+select act('ownerB@t.test');
+select expect('another user in the same transaction gets their own answer', (select count(*) from leads where organisation_id='orgA') = 0);
+commit;
+reset role;
 \echo 'ALL TESTS PASSED'

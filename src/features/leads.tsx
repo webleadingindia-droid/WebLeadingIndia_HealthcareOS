@@ -1,7 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LuPlus, LuUpload, LuPencil, LuPhone, LuTriangleAlert } from "react-icons/lu";
 import type { Lead, LeadStatus, Patient } from "@/types";
 import { useScope } from "@/lib/scope";
@@ -10,7 +10,9 @@ import { LOST_REASONS, SOURCES } from "@/data/demo";
 import { useLookups } from "@/lib/lookups";
 import { LIVE } from "@/lib/config";
 import { Badge, Button, Card, Details, Empty, Modal, PageHeader, Avatar } from "@/components/ui";
-import { DataTable } from "@/components/data-table";
+import { DataTable, type Column } from "@/components/data-table";
+import { usePagedList, useEnsure } from "@/lib/paged";
+import { get } from "@/lib/http";
 import { Form, inputClass, type Field } from "@/components/form";
 import { date, inr, parseCsv, TODAY } from "@/utils/format";
 
@@ -60,6 +62,17 @@ export function Leads() {
   const detail = has("leadDetail")?.[0] ?? has("leads")?.[0];
   const open = (l: Lead) => (detail ? router.push(href(detail, l.id)) : setView(l));
 
+  const leadColumns: Column<Lead>[] = [
+        { key: "name", label: "Patient name", render: (l) => <span className="flex items-center gap-2"><Avatar name={l.name} /><span><b className="block font-medium">{l.name}</b><span className="text-xs text-slate-500">{l.id}</span></span></span> },
+        { key: "phone", label: "Phone" }, { key: "service", label: "Service", filter: true, options: lists.services }, { key: "source", label: "Source", filter: true, options: SOURCES },
+        { key: "counsellor", label: "Counsellor", filter: true, options: lists.counsellors },
+        { key: "status", label: "Status", filter: true, options: STATUSES, render: (l) => <Badge>{l.status}</Badge> },
+        { key: "priority", label: "Priority", filter: true, options: ["High", "Medium", "Low"], render: (l) => <Badge>{l.priority}</Badge> },
+        { key: "value", label: "Est. value", right: true, render: (l) => inr(l.value) },
+        { key: "nextFollowup", label: "Next follow-up", render: (l) => date(l.nextFollowup) },
+  ];
+  const paged = usePagedList<Lead>("leads", { skip: !LIVE, columns: leadColumns, exportName: "leads" });
+
   const importCsv = async (f: File) => {
     if (f.size > 1_000_000) return toast("CSV must be under 1 MB", "error");
     let ok = 0, skipped = 0;
@@ -81,15 +94,7 @@ export function Leads() {
         <Button variant="outline" onClick={() => file.current?.click()}><LuUpload />Import CSV</Button>
         <Button onClick={() => setAdding(true)} disabled={tenant.includes("(new)")}><LuPlus />Add lead</Button>
       </>} />
-      <DataTable rows={db.leads} exportName="leads" onRow={open} columns={[
-        { key: "name", label: "Patient name", render: (l) => <span className="flex items-center gap-2"><Avatar name={l.name} /><span><b className="block font-medium">{l.name}</b><span className="text-xs text-slate-500">{l.id}</span></span></span> },
-        { key: "phone", label: "Phone" }, { key: "service", label: "Service", filter: true }, { key: "source", label: "Source", filter: true },
-        { key: "counsellor", label: "Counsellor", filter: true },
-        { key: "status", label: "Status", filter: true, render: (l) => <Badge>{l.status}</Badge> },
-        { key: "priority", label: "Priority", filter: true, render: (l) => <Badge>{l.priority}</Badge> },
-        { key: "value", label: "Est. value", right: true, render: (l) => inr(l.value) },
-        { key: "nextFollowup", label: "Next follow-up", render: (l) => date(l.nextFollowup) },
-      ]} actions={(l) => <Button size="sm" variant="ghost" aria-label={`Edit ${l.name}`} onClick={() => setEditing(l)}><LuPencil /></Button>} />
+      <DataTable rows={LIVE ? paged.rows : db.leads} server={LIVE ? paged.server : undefined} exportName="leads" onRow={open} columns={leadColumns} actions={(l) => <Button size="sm" variant="ghost" aria-label={`Edit ${l.name}`} onClick={() => setEditing(l)}><LuPencil /></Button>} />
       <Modal open={adding} title="Add lead" onClose={() => setAdding(false)} drawer>
         <Form fields={form.fields} initial={form.defaults} check={form.check()} onCancel={() => setAdding(false)} onSubmit={(v) => { if (form.create(v)) toast("Lead added"); setAdding(false); }} />
       </Modal>
@@ -103,10 +108,11 @@ export function Leads() {
 
 export function LeadView({ id }: { id: string }) {
   const { counsellors } = useLookups();
-  const { db, panel } = useScope();
+  const { full: db, panel } = useScope();
   const { update, add, toast } = useStore();
+  const ready = [useEnsure("leads", { id }), useEnsure("followups", { leadId: id }), useEnsure("invoices", { leadId: id }), useEnsure("cases", { leadId: id })].every(Boolean);
   const lead = db.leads.find((l) => l.id === id);
-  if (!lead) return <Empty title="Lead not found" hint="It may belong to another branch or user." />;
+  if (!lead) return ready ? <Empty title="Lead not found" hint="It may belong to another branch or user." /> : <p role="status" className="p-6 text-sm text-slate-500">Loading…</p>;
   const timeline = [
     { date: lead.created, text: `Enquiry received via ${lead.source}` },
     ...db.followups.filter((f) => f.leadId === id).map((f) => ({ date: f.date, text: `${f.channel} follow-up ${f.status === "Done" ? `completed: ${f.outcome}` : "scheduled"}${f.notes ? ` · ${f.notes}` : ""}` })),
@@ -195,10 +201,17 @@ export function NewEnquiry() {
 }
 
 export function LeadSearch() {
-  const { db } = useScope();
+  const { db, orgId } = useScope();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
-  const hits = q.trim().length > 1 ? db.leads.filter((l) => `${l.name} ${l.phone} ${l.id}`.toLowerCase().includes(q.trim().toLowerCase())) : [];
+  const [found, setFound] = useState<Lead[]>([]);
+  // Live mode asks the database, so old enquiries are found too.
+  useEffect(() => {
+    if (!LIVE || q.trim().length < 2) return setFound([]);
+    const t = setTimeout(() => get(`/api/list?${new URLSearchParams({ c: "leads", org: orgId, q: q.trim(), size: "30" })}`).then((d) => setFound(d.rows)).catch(() => setFound([])), 300);
+    return () => clearTimeout(t);
+  }, [q, orgId]);
+  const hits = LIVE ? found : q.trim().length > 1 ? db.leads.filter((l) => `${l.name} ${l.phone} ${l.id}`.toLowerCase().includes(q.trim().toLowerCase())) : [];
   return (
     <>
       <PageHeader title="Lead search" description="Find an enquiry by name, phone or lead ID." />
@@ -214,10 +227,12 @@ export function LeadSearch() {
 
 export function Patients({ registerOnly }: { registerOnly?: boolean }) {
   const { branches } = useLookups();
-  const { db, branch, panel, tenant } = useScope();
+  const { db, full, branch, panel, tenant } = useScope();
   const { db: all, add, toast } = useStore();
   const [adding, setAdding] = useState(false);
   const [view, setView] = useState<Patient | null>(null);
+  useEnsure("appointments", view ? { patient: view.name } : null);
+  useEnsure("invoices", view ? { patient: view.name } : null);
   const [editing, setEditing] = useState(false);
   const { update } = useStore();
   const canAdd = panel !== "doctor" && !tenant.includes("(new)");
@@ -228,19 +243,21 @@ export function Patients({ registerOnly }: { registerOnly?: boolean }) {
     { name: "city", label: "City", optional: true }, { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : branches },
   ];
   // Appointments and invoices refer to the patient by name, so a name in use stays fixed.
-  const nameLocked = !!view && (db.appointments.some((a) => a.patient === view.name) || db.invoices.some((i) => i.patient === view.name));
+  const nameLocked = !!view && (full.appointments.some((a) => a.patient === view.name) || full.invoices.some((i) => i.patient === view.name));
   const form = (
     <Form resetOnSubmit submit="Register patient" onCancel={registerOnly ? undefined : () => setAdding(false)} fields={fields} initial={{ branch }} check={(v): Record<string, string> => (all.patients.some((p) => phoneKey(p.phone) === v.phone && p.name.toLowerCase() === v.name.toLowerCase()) ? { name: "This patient is already registered" } : v.age > 120 ? { age: "Enter a valid age" } : {})}
       onSubmit={(v) => { if (tenant.includes("(new)")) return toast("This demo organisation is read-only", "error"); add("patients", { ...v, id: newId("PT"), registered: TODAY }); toast("Patient registered"); setAdding(false); }} />
   );
+  const patientColumns: Column<Patient>[] = [
+    { key: "name", label: "Name" }, { key: "id", label: "Patient ID" }, { key: "phone", label: "Phone" }, { key: "gender", label: "Gender", filter: true, options: ["Female", "Male", "Other", "Prefer not to say"] },
+    { key: "age", label: "Age", right: true }, { key: "branch", label: "Branch", filter: true, options: branches }, { key: "registered", label: "Registered", render: (p) => date(p.registered) },
+  ];
+  const paged = usePagedList<Patient>("patients", { skip: !LIVE || registerOnly, columns: patientColumns, exportName: "patients" });
   if (registerOnly) return <><PageHeader title="Patient registration" description="Collect only what the visit needs." /><Card className="max-w-3xl">{form}</Card></>;
   return (
     <>
       <PageHeader title="Patients" description="Contact and registration details only. No clinical records are kept here." actions={canAdd && <Button onClick={() => setAdding(true)}><LuPlus />Register patient</Button>} />
-      <DataTable rows={db.patients} onRow={(p) => { setView(p); setEditing(false); }} exportName={panel === "doctor" ? undefined : "patients"} columns={[
-        { key: "name", label: "Name" }, { key: "id", label: "Patient ID" }, { key: "phone", label: "Phone" }, { key: "gender", label: "Gender", filter: true },
-        { key: "age", label: "Age", right: true }, { key: "branch", label: "Branch", filter: true }, { key: "registered", label: "Registered", render: (p) => date(p.registered) },
-      ]} />
+      <DataTable rows={LIVE ? paged.rows : db.patients} server={LIVE ? paged.server : undefined} onRow={(p) => { setView(p); setEditing(false); }} exportName={panel === "doctor" ? undefined : "patients"} columns={patientColumns} />
       <Modal open={adding} title="Register patient" onClose={() => setAdding(false)} drawer>{form}</Modal>
       <Modal open={!!view} title="Patient overview" onClose={() => setView(null)} drawer>
         {view && editing && <>
@@ -253,8 +270,8 @@ export function Patients({ registerOnly }: { registerOnly?: boolean }) {
           {canEdit && <div className="flex justify-end"><Button size="sm" variant="outline" onClick={() => setEditing(true)}><LuPencil />Edit details</Button></div>}
           <Details items={[["Name", view.name], ["Patient ID", view.id], ["Phone", view.phone], ["Email", view.email], ["Gender", view.gender], ["Age", view.age || ""], ["City", view.city], ["Branch", view.branch]]} />
           <div><h3 className="mb-2 text-sm font-semibold">Appointments</h3>
-            {db.appointments.filter((a) => a.patient === view.name).slice(0, 6).map((a) => <p key={a.id} className="flex justify-between border-t border-line py-2 text-sm"><span>{date(a.date)} {a.time} · {a.doctor}</span><Badge>{a.status}</Badge></p>)}
-            {!db.appointments.some((a) => a.patient === view.name) && <p className="text-sm text-slate-500">No appointments.</p>}
+            {full.appointments.filter((a) => a.patient === view.name).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6).map((a) => <p key={a.id} className="flex justify-between border-t border-line py-2 text-sm"><span>{date(a.date)} {a.time} · {a.doctor}</span><Badge>{a.status}</Badge></p>)}
+            {!full.appointments.some((a) => a.patient === view.name) && <p className="text-sm text-slate-500">No appointments.</p>}
           </div>
         </div>}
       </Modal>

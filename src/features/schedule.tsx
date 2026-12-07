@@ -6,6 +6,8 @@ import type { Appointment, ApptStatus, Followup } from "@/types";
 import { useScope } from "@/lib/scope";
 import { useStore, newId } from "@/lib/store";
 import { useLookups } from "@/lib/lookups";
+import { LIVE } from "@/lib/config";
+import { useEnsure, useNameSearch, usePagedList } from "@/lib/paged";
 import { Badge, Button, Card, Confirm, Details, Empty, Modal, PageHeader, Stat, Stats, Tabs, cn } from "@/components/ui";
 import { DataTable } from "@/components/data-table";
 import { Form, inputClass } from "@/components/form";
@@ -49,9 +51,10 @@ export function BookingForm({ onDone, initialDate }: { onDone?: () => void; init
   const { db, branch, me, panel, tenant } = useScope();
   const { db: all, add, toast } = useStore();
   const names = [...new Set([...db.patients.map((p) => p.name), ...db.leads.map((l) => l.name)])].sort();
+  const find = useNameSearch(true);
   return (
     <Form resetOnSubmit submit="Book appointment" onCancel={onDone} initial={{ branch, date: initialDate ?? TODAY, doctor: panel === "doctor" ? me : "", type: "Consultation" }} fields={[
-      { name: "patient", label: "Patient / enquiry", type: "select", options: names },
+      LIVE ? { name: "patient", label: "Patient / enquiry", type: "suggest", search: find } : { name: "patient", label: "Patient / enquiry", type: "select", options: names },
       { name: "doctor", label: "Doctor", type: "select", options: panel === "doctor" ? [me] : doctors },
       { name: "department", label: "Department", type: "select", options: departments },
       { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : branches },
@@ -143,14 +146,15 @@ export function CheckIn() {
 }
 
 export function ApptDetail({ id }: { id?: string }) {
-  const { db, href, has } = useScope();
+  const { full: db, href, has } = useScope();
+  const loaded = useEnsure("appointments", id ? { id } : null);
   const router = useRouter();
   const sorted = [...db.appointments].sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
   const a = sorted.find((x) => x.id === id) ?? (id ? undefined : sorted.find((x) => x.date >= TODAY));
   return (
     <>
       <PageHeader title="Appointment details" actions={<select aria-label="Choose appointment" className={`${inputClass} !w-72`} value={a?.id ?? ""} onChange={(e) => router.push(href(has("apptDetail")![0], e.target.value))}>{sorted.map((x) => <option key={x.id} value={x.id}>{date(x.date)} {x.time} · {x.patient}</option>)}</select>} />
-      {a ? <div className="grid gap-4 lg:grid-cols-3">
+      {!a && !loaded ? <p role="status" className="py-8 text-center text-sm text-slate-500">Loading…</p> : a ? <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2" title={a.patient} action={<Badge>{a.status}</Badge>}>
           <Details items={[["Appointment ID", a.id], ["Date", date(a.date)], ["Time", a.time], ["Type", a.type], ["Department", a.department], ["Branch", a.branch], ["Doctor", a.doctor]]} />
           <div className="mt-5 border-t border-line pt-4"><ApptActions a={a} /></div>
@@ -162,11 +166,15 @@ export function ApptDetail({ id }: { id?: string }) {
 }
 export function ApptHistory() {
   const { db } = useScope();
-  return <><PageHeader title="Appointment history" /><DataTable rows={db.appointments.filter((a) => a.date < TODAY).sort((a, b) => b.date.localeCompare(a.date))} exportName="appointment-history" columns={[
-    { key: "date", label: "Date", render: (a) => date(a.date) }, { key: "time", label: "Time" }, { key: "patient", label: "Patient" }, { key: "department", label: "Department", filter: true }, { key: "type", label: "Type", filter: true }, { key: "status", label: "Status", filter: true, render: (a) => <Badge>{a.status}</Badge> },
-  ]} /></>;
+  const columns = [
+    { key: "date", label: "Date", render: (a: Appointment) => date(a.date) }, { key: "time", label: "Time" }, { key: "patient", label: "Patient" },
+    { key: "department", label: "Department", filter: !LIVE }, { key: "type", label: "Type", filter: true, options: ["Consultation", "Review", "Procedure", "Follow-up"] },
+    { key: "status", label: "Status", filter: true, options: ["Scheduled", "Checked-in", "Completed", "Cancelled", "No-show"], render: (a: Appointment) => <Badge>{a.status}</Badge> },
+  ];
+  const paged = usePagedList<Appointment>("appointments", { fixed: { before: TODAY }, columns, exportName: "appointment-history", skip: !LIVE });
+  const rows = LIVE ? paged.rows : db.appointments.filter((a) => a.date < TODAY).sort((a, b) => b.date.localeCompare(a.date));
+  return <><PageHeader title="Appointment history" /><DataTable rows={rows} server={LIVE ? paged.server : undefined} exportName="appointment-history" columns={columns} /></>;
 }
-
 export function FollowupList({ rows }: { rows: Followup[] }) {
   const { update, add, toast } = useStore();
   const [active, setActive] = useState<Followup | null>(null);

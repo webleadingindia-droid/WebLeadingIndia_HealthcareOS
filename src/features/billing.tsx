@@ -10,6 +10,9 @@ import type { Invoice, Payment } from "@/types";
 import { useScope } from "@/lib/scope";
 import { useStore, newId } from "@/lib/store";
 import { useLookups } from "@/lib/lookups";
+import { LIVE } from "@/lib/config";
+import { get } from "@/lib/http";
+import { useEnsure, useNameSearch, usePagedList } from "@/lib/paged";
 import { Badge, Button, Card, Confirm, Details, Empty, Modal, PageHeader, Stat, Stats } from "@/components/ui";
 import { DataTable } from "@/components/data-table";
 import { Form } from "@/components/form";
@@ -19,11 +22,12 @@ import { addDays, date, inr, short, sum, TODAY } from "@/utils/format";
 
 export function InvoiceForm({ onDone }: { onDone?: (id: string) => void }) {
   const { branches, services } = useLookups();
-  const { db, branch, tenant } = useScope();
+  const { db, branch, tenant, orgId } = useScope();
   const { db: all, add, toast } = useStore();
+  const find = useNameSearch();
   return (
     <Form submit="Create invoice" resetOnSubmit initial={{ date: TODAY, due: addDays(TODAY, 15), discount: 0, taxRate: 0, branch }} fields={[
-      { name: "patient", label: "Patient", type: "select", options: [...new Set(db.patients.map((p) => p.name))].sort() },
+      LIVE ? { name: "patient", label: "Patient", type: "suggest", search: find } : { name: "patient", label: "Patient", type: "select", options: [...new Set(db.patients.map((p) => p.name))].sort() },
       { name: "service", label: "Service", type: "select", options: services },
       { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : branches },
       { name: "amount", label: "Amount (₹)", type: "number" }, { name: "discount", label: "Discount (₹)", type: "number" }, { name: "taxRate", label: "Tax rate (%)", type: "number" },
@@ -33,7 +37,7 @@ export function InvoiceForm({ onDone }: { onDone?: (id: string) => void }) {
         if (tenant.includes("(new)")) return toast("This demo organisation is read-only", "error");
         const next = Math.max(100, ...all.invoices.map((i) => Number(i.id.split("-").pop()) || 0)) + 1;
         const id = `INV-2026-${next}`;
-        const saved = await add("invoices", { ...v, id, leadId: db.patients.find((p) => p.name === v.patient)?.leadId });
+        const saved = await add("invoices", { ...v, id, leadId: db.patients.find((p) => p.name === v.patient)?.leadId ?? (LIVE ? (await get(`/api/list?${new URLSearchParams({ c: "patients", org: orgId, "w.name": v.patient, size: "1" })}`)).rows[0]?.leadId || undefined : undefined) });
         if (!saved) return;
         toast(`${saved} created`); onDone?.(saved);
       }} />
@@ -80,17 +84,20 @@ export function RefundForm({ invoiceId, onDone }: { invoiceId: string; onDone: (
 
 /** Printable invoice with a PDF download. */
 export function InvoiceDocument({ id }: { id: string }) {
-  const { db, tenant } = useScope();
+  const { full: db, tenant } = useScope();
+  const loaded = useEnsure("invoices", { id });
+  const me = db.orgs.find((o) => o.name === tenant);
   const { update, toast } = useStore();
   const [pay, setPay] = useState(false);
   const [voiding, setVoiding] = useState(false);
   const [refunding, setRefunding] = useState(false);
   const inv = db.invoices.find((i) => i.id === id);
+  if (!loaded && !inv) return <p role="status" className="py-8 text-center text-sm text-slate-500">Loading…</p>;
   if (!inv) return <Empty title="Invoice not found" />;
   const history = db.payments.filter((p) => p.invoiceId === id);
   const tax = invoiceTotal(inv) - (inv.amount - inv.discount);
   const pdf = () => downloadPdf(inv.id, [
-    { text: tenant, bold: true, size: 16 }, { text: `${inv.branch} branch` },
+    { text: tenant, bold: true, size: 16 }, ...(me?.address ? [{ text: me.address }] : []), ...(me?.phone ? [{ text: `Phone: ${me.phone}` }] : []), { text: `${inv.branch} branch` },
     { text: `Invoice ${inv.id}`, bold: true, size: 13, gap: 20, right: invoiceStatus(inv, db.payments) },
     { text: `Billed to: ${inv.patient}` }, { text: `Service: ${inv.service}` }, { text: `Invoice date: ${date(inv.date)}` }, { text: `Due date: ${date(inv.due)}` },
     { text: "Amount", right: inr(inv.amount), rule: true, gap: 20 }, { text: "Discount", right: inr(inv.discount) }, { text: `Tax (${inv.taxRate}%)`, right: inr(tax) },
@@ -109,7 +116,7 @@ export function InvoiceDocument({ id }: { id: string }) {
       </div>
       <Card className="mx-auto max-w-3xl">
         <div className="mb-5 flex flex-wrap justify-between gap-3 border-b border-line pb-4">
-          <div><p className="text-lg font-semibold text-brand-800">{tenant}</p><p className="text-xs text-slate-500">{inv.branch} branch</p></div>
+          <div>{me?.logo && <img src={me.logo} alt="" className="mb-2 max-h-14 max-w-48 object-contain" />}<p className="text-lg font-semibold text-brand-800">{tenant}</p>{(me?.address || me?.phone) && <p className="text-xs text-slate-500">{[me.address, me.phone].filter(Boolean).join(" · ")}</p>}<p className="text-xs text-slate-500">{inv.branch} branch</p></div>
           <div className="text-right"><p className="font-semibold">{inv.id}</p><Badge>{invoiceStatus(inv, db.payments)}</Badge></div>
         </div>
         <Details items={[["Billed to", inv.patient], ["Invoice date", date(inv.date)], ["Service", inv.service], ["Due date", date(inv.due)]]} />
@@ -128,20 +135,29 @@ export function InvoiceDocument({ id }: { id: string }) {
   );
 }
 
-export function InvoiceTable({ rows }: { rows: Invoice[] }) {
+type Calc = { total: number; paid: number; balance: number; status: string };
+const calcOf = (i: Invoice, pays: Payment[]): Calc => (i as Invoice & { calc?: Calc }).calc ?? { total: invoiceTotal(i), paid: paidOn(i, pays), balance: balance(i, pays), status: invoiceStatus(i, pays) };
+const INVOICE_STATUSES = ["Unpaid", "Partial", "Paid", "Overdue", "Cancelled"];
+
+/** In a live organisation the table asks the server for one page at a time; `fixed` narrows it (for example { open: "1" }). */
+export function InvoiceTable({ rows, fixed }: { rows: Invoice[]; fixed?: Record<string, string> }) {
   const { db, href, has } = useScope();
   const router = useRouter();
   const slug = has("invoices")?.[0];
   const [view, setView] = useState<string | null>(null);
+  const c = (i: Invoice) => calcOf(i, db.payments);
+  const columns = [
+    { key: "id", label: "Invoice" }, { key: "patient", label: "Patient" },
+    { key: "service", label: "Service", filter: true }, { key: "branch", label: "Branch", filter: true },
+    { key: "date", label: "Date", render: (i: Invoice) => date(i.date) }, { key: "due", label: "Due", render: (i: Invoice) => date(i.due) },
+    { key: "total", label: "Total", right: true, value: (i: Invoice) => c(i).total, render: (i: Invoice) => inr(c(i).total) },
+    { key: "bal", label: "Outstanding", right: true, value: (i: Invoice) => c(i).balance, render: (i: Invoice) => inr(c(i).balance) },
+    { key: "status", label: "Status", filter: true, options: INVOICE_STATUSES, value: (i: Invoice) => c(i).status, render: (i: Invoice) => <Badge>{c(i).status}</Badge> },
+  ];
+  const paged = usePagedList<Invoice>("invoices", { fixed, columns, exportName: "invoices", skip: !LIVE });
   return (
     <>
-      <DataTable rows={rows} exportName="invoices" onRow={(i) => (slug ? router.push(href(slug, i.id)) : setView(i.id))} columns={[
-        { key: "id", label: "Invoice" }, { key: "patient", label: "Patient" }, { key: "service", label: "Service", filter: true }, { key: "branch", label: "Branch", filter: true },
-        { key: "date", label: "Date", render: (i) => date(i.date) }, { key: "due", label: "Due", render: (i) => date(i.due) },
-        { key: "total", label: "Total", right: true, value: invoiceTotal, render: (i) => inr(invoiceTotal(i)) },
-        { key: "bal", label: "Outstanding", right: true, value: (i) => balance(i, db.payments), render: (i) => inr(balance(i, db.payments)) },
-        { key: "status", label: "Status", filter: true, value: (i) => invoiceStatus(i, db.payments), render: (i) => <Badge>{invoiceStatus(i, db.payments)}</Badge> },
-      ]} />
+      <DataTable rows={LIVE ? paged.rows : rows} server={LIVE ? paged.server : undefined} exportName="invoices" onRow={(i) => (slug ? router.push(href(slug, i.id)) : setView(i.id))} columns={columns} />
       <Modal drawer open={!!view} title="Invoice" onClose={() => setView(null)}>{view && <InvoiceDocument id={view} />}</Modal>
     </>
   );
@@ -169,12 +185,16 @@ export const RecordPayment = () => <><PageHeader title="Record payment" descript
 
 export function PaymentTable({ rows }: { rows: Payment[] }) {
   const { db } = useScope();
-  return <DataTable rows={rows} exportName="payments" columns={[
-    { key: "id", label: "Payment" }, { key: "date", label: "Date", render: (p) => date(p.date) }, { key: "invoiceId", label: "Invoice" },
-    { key: "patient", label: "Patient", value: (p) => db.invoices.find((i) => i.id === p.invoiceId)?.patient ?? "" },
-    { key: "method", label: "Method", filter: true }, { key: "reference", label: "Reference" }, { key: "kind", label: "Type", filter: true },
-    { key: "amount", label: "Amount", right: true, value: signed, render: (p) => inr(signed(p)) },
-  ]} />;
+  const patientOf = (p: Payment) => (p as Payment & { patient?: string }).patient ?? db.invoices.find((i) => i.id === p.invoiceId)?.patient ?? "";
+  const columns = [
+    { key: "id", label: "Payment" }, { key: "date", label: "Date", render: (p: Payment) => date(p.date) }, { key: "invoiceId", label: "Invoice" },
+    { key: "patient", label: "Patient", value: patientOf },
+    { key: "method", label: "Method", filter: true, options: ["UPI", "Card", "Cash", "Bank Transfer", "Cheque"] }, { key: "reference", label: "Reference" },
+    { key: "kind", label: "Type", filter: true, options: ["Payment", "Refund"] },
+    { key: "amount", label: "Amount", right: true, value: signed, render: (p: Payment) => inr(signed(p)) },
+  ];
+  const paged = usePagedList<Payment>("payments", { columns, exportName: "payments", skip: !LIVE });
+  return <DataTable rows={LIVE ? paged.rows : rows} server={LIVE ? paged.server : undefined} exportName="payments" columns={columns} />;
 }
 export function Payments({ history }: { history?: boolean }) {
   const { db } = useScope();
@@ -185,7 +205,7 @@ export function Payments({ history }: { history?: boolean }) {
   return (
     <>
       <PageHeader title={history ? "Payment history" : "Payments"} actions={!history && <Button onClick={() => setOpen(true)}><LuPlus />Record payment</Button>} />
-      {!history && <Stats><Stat label="Collected today" value={short(sum(today, signed))} /><Stat label="This month" value={short(sum(rows.filter((p) => p.date.startsWith(TODAY.slice(0, 7))), signed))} /><Stat label="Payments" value={received.length} /><Stat label="Average payment" value={short(received.length ? Math.round(sum(received, (p) => p.amount) / received.length) : 0)} /></Stats>}
+      {!history && <Stats><Stat label="Collected today" value={short(sum(today, signed))} /><Stat label="This month" value={short(sum(rows.filter((p) => p.date.startsWith(TODAY.slice(0, 7))), signed))} /><Stat label={LIVE ? "Payments (last 6 months)" : "Payments"} value={received.length} /><Stat label="Average payment" value={short(received.length ? Math.round(sum(received, (p) => p.amount) / received.length) : 0)} /></Stats>}
       <PaymentTable rows={rows} />
       <Modal open={open} title="Record payment" onClose={() => setOpen(false)}><PaymentForm onDone={() => setOpen(false)} /></Modal>
     </>
@@ -201,7 +221,7 @@ export function Outstanding() {
     <>
       <PageHeader title="Outstanding payments" description="Ageing is measured from each invoice's due date." />
       <Card title="Ageing" className="mb-4"><Bars format={inr} data={[{ label: "Not yet due", value: bucket(-9999, 0) }, { label: "1–30 days", value: bucket(1, 30) }, { label: "31–60 days", value: bucket(31, 60) }, { label: "61–90 days", value: bucket(61, 90) }, { label: "Over 90 days", value: bucket(91, 9999) }]} /></Card>
-      <InvoiceTable rows={due} />
+      <InvoiceTable rows={due} fixed={{ open: "1" }} />
       <Card className="mt-4" title="Remind overdue patients" action={<span className="text-xs text-slate-500">Opens your own app; nothing is sent automatically</span>}>
         <Rows empty="No overdue invoices" items={due.filter((i) => i.due < TODAY).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 20).map((i) => ({ key: i.id, title: i.patient, sub: `${i.id} · ${inr(balance(i, db.payments))} · due ${date(i.due)}`, end: <ContactButtons name={i.patient} message={paymentMessage(tenant, i.id, balance(i, db.payments), i.due)} /> }))} />
       </Card>
@@ -211,6 +231,7 @@ export function Outstanding() {
 
 export function Receipts() {
   const { db, tenant } = useScope();
+  const me = db.orgs.find((o) => o.name === tenant);
   const [id, setId] = useState<string | null>(null);
   const p = db.payments.find((x) => x.id === id);
   const inv = db.invoices.find((i) => i.id === p?.invoiceId);
@@ -222,10 +243,10 @@ export function Receipts() {
       </div>
       {!db.payments.length && <Empty title="No receipts yet" />}
       <Modal open={!!p} title={p?.kind === "Refund" ? "Refund voucher" : "Receipt"} onClose={() => setId(null)}>
-        {p && inv && <><div className="space-y-4"><p className="text-center"><b className="block text-brand-800">{tenant}</b><span className="text-3xl font-semibold tabular-nums">{inr(p.amount)}</span></p>
+        {p && inv && <><div className="space-y-4"><p className="text-center">{me?.logo && <img src={me.logo} alt="" className="mx-auto mb-2 max-h-12 object-contain" />}<b className="block text-brand-800">{tenant}</b><span className="text-3xl font-semibold tabular-nums">{inr(p.amount)}</span></p>
           <Details items={[["Receipt", p.id.replace("PAY", "RCPT")], ["Date", date(p.date)], [p.kind === "Refund" ? "Refunded to" : "Received from", inv.patient], ["Method", p.method], ["Against invoice", inv.id], ["Reference", p.reference]]} /></div>
           <div className="no-print mt-4 flex justify-end gap-2"><Button variant="outline" onClick={() => window.print()}><LuPrinter />Print</Button><Button onClick={() => downloadPdf(p.id.replace("PAY", "RCPT"), [
-            { text: tenant, bold: true, size: 16 }, { text: p.kind === "Refund" ? "Refund voucher" : "Payment receipt", bold: true, size: 13, gap: 18 },
+            { text: tenant, bold: true, size: 16 }, ...(me?.address ? [{ text: me.address }] : []), { text: p.kind === "Refund" ? "Refund voucher" : "Payment receipt", bold: true, size: 13, gap: 18 },
             { text: "Number", right: p.id.replace("PAY", "RCPT"), rule: true, gap: 18 }, { text: "Date", right: date(p.date) }, { text: p.kind === "Refund" ? "Refunded to" : "Received from", right: inv.patient },
             { text: "Method", right: p.method }, { text: "Against invoice", right: inv.id }, { text: "Reference", right: p.reference || "-" }, { text: "Amount", right: inr(p.amount), bold: true, size: 13, rule: true, gap: 16 },
           ])}><LuDownload />Download PDF</Button></div></>}

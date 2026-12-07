@@ -37,7 +37,7 @@ function ReportView({ report }: { report: Report }) {
 export function Reports({ title, only }: { title: string; only?: string[] }) {
   const { db, def, panel, orgId } = useScope();
   const { db: all } = useStore();
-  const { range, picker, invalid } = useDateRange(only ? "This financial year" : "All time");
+  const { range, picker, invalid, ready } = useDateRange(only ? "This financial year" : "All time");
   const [id, setId] = useState("");
   const within = (d: string) => inRange(d, range);
   const list = (def.area === "platform" ? platformReports(db, within) : orgReports(db, within))
@@ -51,7 +51,7 @@ export function Reports({ title, only }: { title: string; only?: string[] }) {
         <select aria-label="Report" className={`${inputClass} !w-72`} value={report.id} onChange={(e) => setId(e.target.value)}>{list.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
         {picker}
       </div>
-      {invalid ? <Empty title="The start date is after the end date" /> : <><h2 className="mb-1 text-base font-semibold">{report.name}</h2><ReportView report={report} /></>}
+      {invalid ? <Empty title="The start date is after the end date" /> : !ready ? <p role="status" className="py-8 text-center text-sm text-slate-500">Loading earlier records…</p> : <><h2 className="mb-1 text-base font-semibold">{report.name}</h2><ReportView report={report} /></>}
     </>
   );
 }
@@ -62,7 +62,7 @@ export function RevenueIntelligence({ title }: { title: string }) {
   const { db } = useScope();
   const [tab, setTab] = useState<(typeof VIEWS)[number]>("Overview");
   const [open, setOpen] = useState("overdue");
-  const { range, picker, invalid } = useDateRange("All time");
+  const { range, picker, invalid, ready } = useDateRange("All time");
   const within = (d: string) => inRange(d, range);
   const r = revenue(db);
   const live = db.invoices.filter((i) => !i.cancelled);
@@ -76,7 +76,7 @@ export function RevenueIntelligence({ title }: { title: string }) {
     <>
       <PageHeader title={title} description="Money figures come only from invoices and payment records." actions={dated && picker} />
       <Tabs tabs={VIEWS} value={tab} onChange={setTab} />
-      {dated && invalid ? <Empty title="The start date is after the end date" /> : <>
+      {dated && invalid ? <Empty title="The start date is after the end date" /> : dated && !ready ? <p role="status" className="py-8 text-center text-sm text-slate-500">Loading earlier records…</p> : <>
         {tab === "Overview" && <>
           <Stats><Stat label="Potential" value={short(r.potential)} hint="Open enquiries" /><Stat label="Quoted" value={short(r.quoted)} /><Stat label="Invoiced" value={short(r.invoiced)} /><Stat label="Collected" value={short(r.collected)} /></Stats>
           <Stats><Stat label="Outstanding" value={short(r.outstanding)} /><Stat label="Recovered" value={short(r.recovered)} hint={`${recoveries(db).length} payments after due date`} /><Stat label="Lost opportunity" value={short(r.lost)} /><Stat label="Collection rate" value={`${r.invoiced ? Math.round((r.collected / r.invoiced) * 100) : 0}%`} /></Stats>
@@ -108,7 +108,7 @@ export function RevenueIntelligence({ title }: { title: string }) {
 export const FinancialReports = ({ title }: { title: string }) => <Reports title={title} only={["revenue", "payments", "outstanding", "recovered", "invoices"]} />;
 export const SupportReports = ({ title }: { title: string }) => {
   const { db } = useScope();
-  const { range, picker } = useDateRange("All time");
+  const { range, picker } = useDateRange("All time", false);
   const rows = db.tickets.filter((t) => inRange(t.created, range));
   const resolved = rows.filter((t) => t.status === "Resolved").length;
   const report = platformReports(db, (d) => inRange(d, range)).find((r) => r.id === "tickets")!;

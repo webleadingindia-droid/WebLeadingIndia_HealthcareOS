@@ -16,6 +16,9 @@ import { Form, inputClass } from "@/components/form";
 import { date, inr, sum, TODAY } from "@/utils/format";
 import { Rows, useGuard } from "./shared";
 import { Reminders } from "./reminders";
+import { AccountForm, CredentialsModal, ResetPasswordButton, type Credentials } from "./accounts";
+import { BrandingCard, ExportCard, SignInLinkCard } from "./brand";
+import { daysLeft, limitsOf } from "@/lib/limits";
 
 const STAGES: CaseStage[] = ["Interested", "Consultation", "Proposed", "Pending Decision", "Started", "Completed", "Lost"];
 
@@ -82,6 +85,8 @@ export function StaffPage({ title, access }: { title: string; access?: boolean }
   const { readOnly, guard } = useGuard();
   const [adding, setAdding] = useState(false);
   const [viewId, setViewId] = useState<string | null>(null);
+  const [credentials, setCredentials] = useState<Credentials | null>(null);
+  const myOrg = all.orgs[0];
   const view = db.staff.find((s) => s.id === viewId);
   const toggle = (s: Staff) => { update("staff", s.id, { status: s.status === "Disabled" ? "Active" : "Disabled" }); toast("Access updated"); };
   // Owners are managed by the platform; clinic admins cannot change other administrators; nobody changes themselves.
@@ -94,7 +99,7 @@ export function StaffPage({ title, access }: { title: string; access?: boolean }
   };
   return (
     <>
-      <PageHeader title={title} description="Select a person to see their work or change their role and branch." actions={<Button disabled={readOnly} onClick={() => setAdding(true)}><LuPlus />{access ? "Invite user" : "Add staff"}</Button>} />
+      <PageHeader title={title} description="Select a person to see their work or change their role and branch." actions={<Button disabled={readOnly} onClick={() => setAdding(true)}><LuPlus />{access ? "Add user" : "Add staff"}</Button>} />
       <DataTable rows={db.staff} onRow={(s) => setViewId(s.id)} exportName="staff" columns={[{ key: "name", label: "Name" }, { key: "role", label: "Role", filter: true }, { key: "branch", label: "Branch", filter: true }, { key: "email", label: "Email" }, { key: "status", label: "Status", filter: true, render: (s) => <Badge>{s.status}</Badge> }, { key: "lastActive", label: "Last active", render: (s) => date(s.lastActive) }]}
         actions={(s) => mayChange(s) ? <><Button size="sm" variant="outline" onClick={() => setViewId(s.id)}>Edit</Button><Button size="sm" variant="ghost" onClick={() => toggle(s)}>{s.status === "Disabled" ? "Enable" : "Disable"}</Button></> : null} />
       <Modal drawer open={!!view} title={view?.name ?? "Staff"} onClose={() => setViewId(null)}>
@@ -104,6 +109,7 @@ export function StaffPage({ title, access }: { title: string; access?: boolean }
             <Details items={[["Assigned enquiries", work.leads.length], ["Open follow-ups", work.followups.filter((f) => f.status === "Open").length], ["Follow-ups done", work.followups.filter((f) => f.status === "Done").length], ["Appointments as doctor", work.appointments.length], ["Open tasks", work.tasks.filter((t) => t.status !== "Done").length]]} />
           </div>
           {work.audit.length > 0 && <div><h3 className="mb-1 text-sm font-semibold">Recent activity</h3><Rows items={work.audit.map((a) => ({ key: a.id, title: a.action, sub: date(a.date) }))} /></div>}
+          {LIVE && mayChange(view) && <ResetPasswordButton staffId={view.id} name={view.name} loginId={view.email} loginCode={myOrg?.loginCode} onDone={setCredentials} />}
           {mayChange(view) && <div className="border-t border-line pt-4"><h3 className="mb-2 text-sm font-semibold">Change role or branch</h3>
             <p className="mb-3 text-xs text-slate-500">Names cannot be changed because records refer to them. Reassign open work before changing a counsellor's or doctor's role.</p>
             <Form key={view.id} initial={view} submit="Save changes" fields={[{ name: "role", label: "Role", type: "select", options: roles }, { name: "branch", label: "Branch", type: "select", options: branches, optional: true }]}
@@ -112,8 +118,14 @@ export function StaffPage({ title, access }: { title: string; access?: boolean }
           </div>}
         </div>}
       </Modal>
-      <Modal drawer open={adding} title={access ? "Invite user" : "Add staff"} onClose={() => setAdding(false)}>
-        <Form initial={{ branch }} onCancel={() => setAdding(false)} fields={[{ name: "name", label: "Full name" }, { name: "email", label: "Email", type: "email" }, { name: "role", label: "Role", type: "select", options: roles }, { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : branches }]}
+      <CredentialsModal value={credentials} onClose={() => setCredentials(null)} />
+      <Modal drawer open={adding} title={access ? "Add user" : "Add staff"} onClose={() => setAdding(false)}>
+        {LIVE ? <AccountForm initial={{ branch }} onCancel={() => setAdding(false)}
+          fields={[{ name: "role", label: "Role", type: "select", options: roles }, { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : branches, optional: true }]}
+          check={(v): Record<string, string> => (NEEDS_BRANCH.includes(v.role) && !v.branch ? { branch: "This role needs a branch" } : {})}
+          toPerson={(v) => ({ role: Object.entries(PANELS).find(([, p]) => p.name === v.role)![0], branch: v.branch, loginCode: myOrg?.loginCode })}
+          onDone={(c) => { setAdding(false); if (c) setCredentials(c); }} />
+        : <Form initial={{ branch }} onCancel={() => setAdding(false)} fields={[{ name: "name", label: "Full name" }, { name: "email", label: "Email", type: "email" }, { name: "role", label: "Role", type: "select", options: roles }, { name: "branch", label: "Branch", type: "select", options: branch ? [branch] : branches }]}
           check={(v): Record<string, string> => (db.staff.some((s) => s.email.toLowerCase() === v.email.toLowerCase()) ? { email: "This email is already in use" } : {})}
           onSubmit={(v) => guard(async () => {
             if (LIVE) {
@@ -122,7 +134,7 @@ export function StaffPage({ title, access }: { title: string; access?: boolean }
               toast("Invitation email sent");
             } else { add("staff", { ...v, id: newId("ST"), status: "Invited", lastActive: TODAY }); toast("Added as invited. No email is sent in demo mode."); }
             setAdding(false);
-          })} />
+          })} />}
       </Modal>
     </>
   );
@@ -188,8 +200,12 @@ export function Notifications() {
 }
 
 /** Settings are stored per browser until the backend phase. */
+function useOrgSelf() { const { db, tenant } = useScope(); return db.orgs.find((o) => o.name === tenant); }
+
+/** Settings are stored per browser until the backend phase. */
 export function Settings({ title, name }: { title: string; name: "profile" | "org" | "platform" | "finance" }) {
   const { me, def, tenant, panel } = useScope();
+  const mine = useOrgSelf();
   const { toast } = useStore();
   const { readOnly, guard } = useGuard();
   const key = `wli-settings:${name}:${name === "profile" ? panel : tenant}`;
@@ -212,6 +228,7 @@ export function Settings({ title, name }: { title: string; name: "profile" | "or
         if (LIVE) { if (await saveSetting(name, v)) toast("Saved"); return; }
         try { localStorage.setItem(key, JSON.stringify(v)); toast("Saved"); } catch { toast("Could not save in this browser", "error"); }
       })} /></Card>
+      {name === "org" && (panel === "owner" || panel === "clinic") && (mine ? <div className="mt-4 grid max-w-3xl gap-4"><SignInLinkCard org={mine} />{panel === "owner" && <BrandingCard key={mine.id} org={mine} />}{panel === "owner" && LIVE && <ExportCard />}</div> : null)}
       {LIVE && name === "profile" && <Card className="mt-4 max-w-3xl" title="Change password"><Form resetOnSubmit submit="Change password" fields={[{ name: "password", label: "New password", type: "password" }, { name: "confirm", label: "Confirm password", type: "password" }]}
         check={(v): Record<string, string> => v.password.length < 8 ? { password: "Use at least 8 characters" } : v.password !== v.confirm ? { confirm: "Passwords do not match" } : {}}
         onSubmit={async (v) => { try { await post("/api/auth", { action: "change-password", password: v.password }); toast("Password changed"); } catch (e) { toast((e as Error).message, "error"); } }} /></Card>}
@@ -269,12 +286,15 @@ export function MySubscription() {
   const { db, tenant } = useScope();
   const org = db.orgs.find((o) => o.name === tenant);
   if (!org) return <><PageHeader title="Subscription" /><Empty title="No subscription yet" /></>;
-  const plan = db.plans.find((p) => p.name === org.plan)!;
+  const plan = db.plans.find((p) => p.name === org.plan);
+  const limit = limitsOf(org, db.plans);
+  const left = org.expiresOn ? daysLeft(org.expiresOn) : null;
   return (
     <>
       <PageHeader title="Subscription" />
-      <Stats><Stat label="Plan" value={plan.name} /><Stat label="Monthly price" value={inr(plan.price)} /><Stat label="Status" value={org.status} /><Stat label="Users" value={`${org.users} / ${plan.users}`} /></Stats>
-      <Card title="Billing history"><Rows items={db.subPayments.filter((p) => p.org === org.name).map((p) => ({ key: p.id, title: inr(p.amount), sub: `${date(p.date)} · ${p.method}`, end: <Badge>{p.status}</Badge> }))} /></Card>
+      {left !== null && left <= 14 && <p className={`mb-4 rounded-lg p-3 text-sm ${left < 0 ? "bg-red-50 text-red-800" : "bg-amber-50 text-amber-900"}`}>{left < 0 ? "Your subscription has ended." : `Your ${org.status === "Trial" ? "trial" : "subscription"} ends in ${left} day(s), on ${date(org.expiresOn!)}.`} Contact Web Leading India to continue without a break.</p>}
+      <Stats><Stat label="Plan" value={org.plan} hint={plan ? `${inr(plan.price)} per month` : undefined} /><Stat label="Valid till" value={org.expiresOn ? date(org.expiresOn) : "No end date"} /><Stat label="Users" value={`${org.users} / ${limit.users}`} /><Stat label="Branches" value={`${org.branches} / ${limit.branches}`} hint={`Storage ${org.storageGb} of ${limit.storageGb} GB`} /></Stats>
+      <Card title="Billing history"><Rows empty="No charges yet" items={db.subPayments.filter((p) => p.org === org.name).map((p) => ({ key: p.id, title: inr(p.amount), sub: `${date(p.date)} · ${p.method}`, end: <Badge>{p.status}</Badge> }))} /></Card>
     </>
   );
 }

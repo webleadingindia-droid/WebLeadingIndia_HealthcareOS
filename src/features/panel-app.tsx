@@ -16,6 +16,7 @@ import * as O from "./organisation";
 import * as D from "./dashboards";
 import * as R from "./reports";
 import { Documents } from "./documents";
+import { HelpDesk } from "./helpdesk";
 
 type Props = { id?: string; title: string };
 
@@ -50,7 +51,7 @@ const VIEWS: Record<string, (p: Props) => ReactNode> = {
   // Organisation management
   conversions: (p) => <O.Conversions title={p.title} />, doctorWorkflow: (p) => <O.Conversions title={p.title} />, pendingDecisions: (p) => <O.Conversions title={p.title} only="Pending Decision" />,
   services: () => <O.Services />, staff: (p) => <O.StaffPage title={p.title} />, orgUsers: (p) => <O.StaffPage title={p.title} access />, branches: () => <O.Branches />,
-  documents: () => <Documents />, tasks: () => <O.Tasks />, notifications: () => <O.Notifications />, mySubscription: () => <O.MySubscription />,
+  documents: () => <Documents />, help: (p) => <HelpDesk title={p.title} />, enquiries: (p) => <P.Enquiries title={p.title} />, tasks: () => <O.Tasks />, notifications: () => <O.Notifications />, mySubscription: () => <O.MySubscription />,
   orgSettings: (p) => <O.Settings title={p.title} name="org" />, permissions: () => <O.Permissions />, profile: (p) => <O.Settings title={p.title} name="profile" />,
 };
 
@@ -64,11 +65,13 @@ export function PanelApp({ panel, slug, id }: { panel: string; slug: string; id?
   useEffect(() => load(), [load]);
   // Each person gets only their own panel. Data is protected by the database regardless of this redirect.
   const wrongPanel = LIVE && session && session.panel !== panel;
+  const mustChange = LIVE && !!session?.mustChange;
+  useEffect(() => { if (mustChange) window.location.replace("/reset-password?forced=1"); }, [mustChange]);
   useEffect(() => { if (wrongPanel) window.location.replace(`/${session!.panel}`); }, [wrongPanel, session]);
   const page = pagesOf(panel).find((p) => p[0] === slug)!;
   const view = VIEWS[page[2]];
   if (LIVE && loadError && !session) return <div className="p-10"><Empty title={loadError} hint="Reload the page to try again, or sign in with another account." action={<a href="/login" className="text-sm text-brand-700 underline">Sign in</a>} /></div>;
-  if (!mounted || (LIVE && (!session || wrongPanel))) return <div className="p-6"><Skeleton /></div>;
+  if (!mounted || (LIVE && (!session || wrongPanel || mustChange))) return <div className="p-6"><Skeleton /></div>;
   // Switched-off modules are not opened by URL either. The database refuses their records as well.
   const orgId = LIVE ? session!.orgId : db.orgs.find((o) => o.name === tenant)?.id ?? "";
   const off = PANELS[panel].area === "org" && !viewOn(db.flags, panel, orgId, page[2]);

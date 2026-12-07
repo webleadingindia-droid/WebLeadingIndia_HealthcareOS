@@ -11,11 +11,11 @@ const TYPES: Record<string, string> = { pdf: "application/pdf", png: "image/png"
 async function context() {
   const { user, rest, org, token } = await requireUser();
   const session = await loadSession(rest, user, org);
-  if (!["owner", "clinic", "billing"].includes(session.panel)) throw new DataError("You do not have permission to do that", 403);
+  if (session.mustChange || !["owner", "clinic", "billing"].includes(session.panel)) throw new DataError("You do not have permission to do that", 403);
   const call = (path: string, init: RequestInit = {}) => fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/${path}`, {
     ...init, cache: "no-store", headers: { apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "", Authorization: `Bearer ${token}`, ...init.headers },
   });
-  return { session, call };
+  return { session, call, rest };
 }
 /** A stored name is a single path segment inside the organisation's folder. */
 function safeName(name: string) {
@@ -60,7 +60,7 @@ export async function POST(request: Request) {
     const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
     if (!origin || new URL(origin).host !== host) throw new DataError("Request blocked", 403);
     if (Number(request.headers.get("content-length") ?? 0) > MAX_BYTES + 10_000) throw new DataError("Files can be up to 5 MB", 413);
-    const { session, call } = await context();
+    const { session, call, rest } = await context();
     const form = await request.formData();
     const file = form.get("file");
     if (!(file instanceof File) || !file.size) throw new DataError("Choose a file");
@@ -68,6 +68,8 @@ export async function POST(request: Request) {
     if (file.size > MAX_BYTES) throw new DataError("Files can be up to 5 MB", 413);
     const type = TYPES[file.name.split(".").pop()!.toLowerCase()];
     if (!type) throw new DataError("Allowed: PDF, images, CSV, Excel and Word files");
+    const room = await rest("rpc/storage_room", { method: "POST", body: { org: session.orgId } });
+    if (room.status !== 200 || Number(room.data) < file.size) throw new DataError("Storage limit of your plan is reached. Delete files or upgrade.", 413);
     const name = `${Date.now()} ${file.name.replace(/[^A-Za-z0-9._ -]/g, "_").slice(-120)}`;
     const res = await call(`object/${objectPath(session.orgId, name)}`, { method: "POST", headers: { "Content-Type": type }, body: await file.arrayBuffer() });
     if (!res.ok) throw new DataError("The file could not be saved", res.status === 403 ? 403 : 502);

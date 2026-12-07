@@ -14,6 +14,10 @@ import { addDays, date, inr, monthName, months, short, sum, TODAY } from "@/util
 import { useDateRange, inRange } from "@/components/date-range";
 import { FEATURES } from "@/lib/access";
 import { countBy, FlagList, Grid, Rows, Shortcuts } from "./shared";
+import { AccountForm, CredentialsModal, ResetPasswordButton, type Credentials } from "./accounts";
+import { BrandingCard, SignInLinkCard } from "./brand";
+import { Toggle } from "@/components/ui";
+import { daysLeft, limitsOf } from "@/lib/limits";
 
 const ORG_TYPES = ["IVF Centre", "Eye Hospital", "Dental Clinic", "Skin Clinic", "Hospital", "Diagnostic Centre"];
 const ORG_STATUS = ["Active", "Trial", "Pending", "Suspended", "Expired"] as const;
@@ -39,6 +43,7 @@ export function PlatformOverview({ title }: { title: string }) {
         <Stat label="Open tickets" value={db.tickets.filter((t) => t.status !== "Resolved").length} />
       </Stats>
       <Shortcuts views={["orgAdd", "onboarding", "orgs", "subscriptions", "tickets"]} />
+      <ExpiringSoon />
       <Grid>
         <Card title="Subscription collections"><TrendChart {...collectedByMonth(db.subPayments)} format={short} /></Card>
         <Card title="Organisations by plan"><Donut data={countBy(db.orgs, (o) => o.plan)} /></Card>
@@ -49,14 +54,27 @@ export function PlatformOverview({ title }: { title: string }) {
   );
 }
 
+/** Organisations whose trial or subscription ends within a fortnight, or has ended. */
+export function ExpiringSoon() {
+  const { db, href, has } = useScope();
+  const router = useRouter();
+  const rows = db.orgs.filter((o) => o.expiresOn && o.status !== "Suspended" && daysLeft(o.expiresOn) <= 14).sort((a, b) => a.expiresOn!.localeCompare(b.expiresOn!));
+  if (!rows.length) return null;
+  const target = has("orgDetail") ?? has("orgs");
+  return (
+    <Card className="mb-4" title={`Ending soon or ended (${rows.length})`}>
+      <Rows items={rows.slice(0, 8).map((o) => ({ key: o.id, title: o.name, sub: `${o.plan} · ${daysLeft(o.expiresOn!) < 0 ? "ended on" : "ends on"} ${date(o.expiresOn!)}`, end: <><Badge tone={daysLeft(o.expiresOn!) < 0 ? "red" : "amber"}>{daysLeft(o.expiresOn!) < 0 ? "Ended" : `${daysLeft(o.expiresOn!)} days left`}</Badge>{target && <Button size="sm" variant="outline" onClick={() => router.push(has("orgDetail") ? href(target[0], o.id) : href(target[0]))}>View</Button>}</> }))} />
+    </Card>
+  );
+}
+
 export function Usage() {
   const { db } = useScope();
-  const limit = (o: Org) => db.plans.find((p) => p.name === o.plan);
   return (
     <>
       <PageHeader title="Usage" description="Seats and storage against each plan's limit." />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {db.orgs.map((o) => <Card key={o.id} title={o.name}><div className="space-y-3"><Meter label="Users" value={o.users} max={limit(o)?.users ?? o.users} /><Meter label="Storage" value={o.storageGb} max={limit(o)?.storageGb ?? 1} unit="GB" /><Meter label="Branches" value={o.branches} max={limit(o)?.branches ?? o.branches} /></div></Card>)}
+        {db.orgs.map((o) => <Card key={o.id} title={o.name}><div className="space-y-3"><Meter label="Users" value={o.users} max={limitsOf(o, db.plans).users} /><Meter label="Storage" value={o.storageGb} max={limitsOf(o, db.plans).storageGb} unit="GB" /><Meter label="Branches" value={o.branches} max={limitsOf(o, db.plans).branches} /></div></Card>)}
       </div>
     </>
   );
@@ -71,7 +89,7 @@ function useOrgForm() {
   ];
   const create = (v: Pick<Org, "name" | "type" | "city" | "owner" | "email" | "plan" | "status">) => {
     const id = newId("ORG");
-    add("orgs", { ...v, id, users: 1, branches: 1, storageGb: 0, joined: TODAY, mrr: v.status === "Active" ? all.plans.find((p) => p.name === v.plan)?.price ?? 0 : 0 });
+    add("orgs", { ...v, id, users: 0, branches: 0, storageGb: 0, joined: TODAY, mrr: v.status === "Active" ? all.plans.find((p) => p.name === v.plan)?.price ?? 0 : 0 });
     toast(`${v.name} added`);
     return id;
   };
@@ -86,17 +104,40 @@ export function OrgAdd({ title }: { title: string }) {
 }
 
 function OrgView({ id }: { id: string }) {
-  const { db } = useScope();
+  const { db, panel: viewer } = useScope();
   const { update, toast } = useStore();
+  const [panel, setPanel] = useState<"edit" | "owner" | null>(null);
+  const [credentials, setCredentials] = useState<Credentials | null>(null);
   const o = db.orgs.find((x) => x.id === id);
   if (!o) return <Empty title="Organisation not found" />;
+  const limit = limitsOf(o, db.plans);
+  const canEdit = viewer === "super-owner" || viewer === "saas-admin";
   return (
-    <Card title={o.name} action={<Badge>{o.status}</Badge>}>
-      <Details items={[["ID", o.id], ["Type", o.type], ["City", o.city], ["Owner", o.owner], ["Email", o.email], ["Plan", o.plan], ["Users", o.users], ["Branches", o.branches], ["Storage", `${o.storageGb} GB`], ["Monthly revenue", inr(o.mrr)], ["Joined", date(o.joined)]]} />
-      <label className="mt-5 block max-w-xs text-xs font-medium text-slate-600">Status
-        <select className={`${inputClass} mt-1`} value={o.status} onChange={(e) => { const status = e.target.value as Org["status"]; update("orgs", id, { status, mrr: status === "Active" ? db.plans.find((p) => p.name === o.plan)?.price ?? 0 : 0 }); toast("Status updated"); }}>{ORG_STATUS.map((s) => <option key={s}>{s}</option>)}</select>
-      </label>
-    </Card>
+    <div className="space-y-4">
+      <Card title={o.name} action={<><Badge>{o.status}</Badge>{canEdit && <Button size="sm" variant="outline" onClick={() => setPanel("edit")}>Edit</Button>}</>}>
+        <Details items={[["ID", o.id], ["Type", o.type], ["City", o.city], ["Owner", o.owner], ["Email", o.email], ["Plan", o.plan], ["Valid till", o.expiresOn ? date(o.expiresOn) : "No end date"], ["Joined", date(o.joined)],
+          ["Users", `${o.users} of ${limit.users}`], ["Active branches", `${o.branches} of ${limit.branches}`], ["Storage", `${o.storageGb} of ${limit.storageGb} GB`], ["Monthly revenue", inr(o.mrr)]]} />
+        <label className="mt-5 block max-w-xs text-xs font-medium text-slate-600">Status
+          <select className={`${inputClass} mt-1`} value={o.status} onChange={(e) => { const status = e.target.value as Org["status"]; update("orgs", id, { status, mrr: status === "Active" ? db.plans.find((p) => p.name === o.plan)?.price ?? 0 : 0 }); toast("Status updated"); }}>{ORG_STATUS.map((s) => <option key={s}>{s}</option>)}</select>
+        </label>
+        {o.expiresOn && daysLeft(o.expiresOn) < 0 && <p className="mt-2 text-xs text-red-600">Access has ended. Change "Valid till" with Edit, or mark a subscription charge paid.</p>}
+      </Card>
+      {LIVE && <Card title="Owner login" action={<Button size="sm" onClick={() => setPanel("owner")}>Create owner login</Button>}>
+        <Rows empty="No owner login yet" items={db.staff.filter((s) => s.org === o.name && s.role === "Organisation Owner").map((s) => ({ key: s.id, title: s.name, sub: `${s.email} · ${s.status}`, end: <ResetPasswordButton staffId={s.id} name={s.name} loginId={s.email} loginCode={o.loginCode} onDone={setCredentials} /> }))} />
+      </Card>}
+      {canEdit && <><SignInLinkCard org={o} /><BrandingCard key={o.id} org={o} /></>}
+      <Modal open={panel === "edit"} title={`Edit ${o.name}`} onClose={() => setPanel(null)}>
+        {panel === "edit" && <Form onCancel={() => setPanel(null)} initial={{ ...o, expiresOn: o.expiresOn ?? "", maxUsers: o.maxUsers ?? "", maxBranches: o.maxBranches ?? "", maxStorageGb: o.maxStorageGb ?? "" }}
+          fields={[{ name: "name", label: "Organisation name" }, { name: "type", label: "Type", type: "select", options: ORG_TYPES }, { name: "city", label: "City" }, { name: "owner", label: "Owner name" }, { name: "email", label: "Owner email", type: "email" },
+            { name: "expiresOn", label: "Valid till (blank = no end)", type: "date", optional: true }, { name: "maxUsers", label: "User limit (blank = plan)", type: "number", optional: true }, { name: "maxBranches", label: "Branch limit (blank = plan)", type: "number", optional: true }, { name: "maxStorageGb", label: "Storage GB (blank = plan)", type: "number", optional: true }]}
+          check={(v): Record<string, string> => (db.orgs.some((x) => x.id !== o.id && x.name.toLowerCase() === v.name.toLowerCase()) ? { name: "Another organisation has this name" } : {})}
+          onSubmit={(v) => { update("orgs", id, { ...v, maxUsers: v.maxUsers || null, maxBranches: v.maxBranches || null, maxStorageGb: v.maxStorageGb || null }); toast("Organisation updated"); setPanel(null); }} />}
+      </Modal>
+      <Modal open={panel === "owner"} title="Create owner login" onClose={() => setPanel(null)}>
+        {panel === "owner" && <AccountForm fields={[]} initial={{ name: o.owner, email: o.email }} onCancel={() => setPanel(null)} toPerson={() => ({ role: "owner", orgId: o.id, loginCode: o.loginCode })} onDone={(c) => { setPanel(null); setCredentials(c); }} />}
+      </Modal>
+      <CredentialsModal value={credentials} onClose={() => setCredentials(null)} />
+    </div>
   );
 }
 
@@ -166,7 +207,9 @@ export function Plans() {
     <>
       <PageHeader title="Subscription plans" actions={<Button onClick={() => setCreating(true)}><LuPlus />New plan</Button>} />
       <div className="grid gap-3 md:grid-cols-3">
-        {db.plans.map((p) => <Card key={p.id} title={p.name} action={<Button size="sm" variant="outline" onClick={() => setEdit(p)}>Edit</Button>}><p className="text-2xl font-semibold tabular-nums">{inr(p.price)}<span className="text-sm font-normal text-slate-500"> / month</span></p><p className="my-3 text-sm text-slate-600">{p.features}</p><Details items={[["Users", p.users], ["Branches", p.branches], ["Storage", `${p.storageGb} GB`], ["Subscribers", db.orgs.filter((o) => o.plan === p.name).length]]} /></Card>)}
+        {db.plans.map((p) => <Card key={p.id} title={p.name} action={<Button size="sm" variant="outline" onClick={() => setEdit(p)}>Edit</Button>}><p className="text-2xl font-semibold tabular-nums">{inr(p.price)}<span className="text-sm font-normal text-slate-500"> / month</span></p><p className="my-3 text-sm text-slate-600">{p.features}</p><Details items={[["Users", p.users], ["Branches", p.branches], ["Storage", `${p.storageGb} GB`], ["Subscribers", db.orgs.filter((o) => o.plan === p.name).length]]} />
+          <h3 className="mb-1 mt-4 text-xs font-semibold text-slate-500">Modules in this plan</h3>
+          <Rows items={FEATURES.map((f) => { const on = (p.modules ?? []).includes(f.name); return { key: f.name, title: f.name, end: <Toggle label={`${f.name} in ${p.name}`} checked={on} onChange={(v) => { update("plans", p.id, { modules: v ? [...(p.modules ?? []), f.name] : (p.modules ?? []).filter((m) => m !== f.name) }); toast("Plan modules updated"); }} /> }; })} /></Card>)}
       </div>
       <Modal open={!!edit} title={`Edit ${edit?.name}`} onClose={() => setEdit(null)}>
         {edit && <Form initial={edit} onCancel={() => setEdit(null)} fields={limits} check={invalid} onSubmit={(v) => { update("plans", edit.id, v); toast("Plan updated"); setEdit(null); }} />}
@@ -174,7 +217,7 @@ export function Plans() {
       <Modal open={creating} title="New plan" onClose={() => setCreating(false)}>
         <Form onCancel={() => setCreating(false)} submit="Create plan" fields={[{ name: "name", label: "Plan name", full: true }, ...limits]}
           check={(v): Record<string, string> => (db.plans.some((p) => p.name.toLowerCase() === v.name.toLowerCase()) ? { name: "A plan with this name exists" } : invalid(v))}
-          onSubmit={(v) => { add("plans", { ...v, id: newId("PL") }); toast("Plan created"); setCreating(false); }} />
+          onSubmit={(v) => { add("plans", { ...v, id: newId("PL"), modules: FEATURES.map((f) => f.name) }); toast("Plan created"); setCreating(false); }} />
       </Modal>
     </>
   );
@@ -224,24 +267,27 @@ export function SubPayments({ title, only, invoices }: { title: string; only?: S
   );
 }
 
-/** Live accounts: platform admins, or the owners of each organisation. Invitations go by email. */
+/** Live accounts: platform admins, or the owners of each organisation. */
 function LiveUsers({ title, admins }: { title: string; admins?: boolean }) {
   const { db, panel } = useScope();
-  const { update, invite, toast, session } = useStore();
+  const { update, session } = useStore();
   const [open, setOpen] = useState(false);
+  const [credentials, setCredentials] = useState<Credentials | null>(null);
   const rows = db.staff.filter((u) => (u.org === "Platform") === !!admins);
   const roles = admins ? ["SaaS Admin", "Support Admin", "Finance Admin"] : ["Organisation Owner"];
   const roleKey: Record<string, string> = { "SaaS Admin": "saas-admin", "Support Admin": "support", "Finance Admin": "finance", "Organisation Owner": "owner" };
-  const canInvite = panel === "super-owner" || !admins;
+  const canAdd = panel === "super-owner" || !admins;
+  const orgOf = (name: string) => db.orgs.find((o) => o.name === name);
   return (
     <>
-      <PageHeader title={title} actions={canInvite && <Button onClick={() => setOpen(true)}><LuPlus />Invite</Button>} />
-      <DataTable rows={rows} exportName="users" columns={[{ key: "name", label: "Name" }, { key: "email", label: "Email" }, { key: "role", label: "Role", filter: true }, { key: "org", label: "Organisation" }, { key: "status", label: "Status", filter: true, render: (u) => <Badge>{u.status}</Badge> }]}
-        actions={(u) => u.id.endsWith(session?.userId ?? "-") ? null : <Button size="sm" variant="outline" onClick={() => update("staff", u.id, { status: u.status === "Disabled" ? "Active" : "Disabled" })}>{u.status === "Disabled" ? "Enable" : "Disable"}</Button>} />
-      <Modal open={open} title="Send invitation" onClose={() => setOpen(false)}>
-        <Form submit="Send invitation" onCancel={() => setOpen(false)} fields={[{ name: "name", label: "Full name" }, { name: "email", label: "Email", type: "email" }, { name: "role", label: "Role", type: "select", options: roles }, ...(admins ? [] : [{ name: "org", label: "Organisation", type: "select" as const, options: db.orgs.map((o) => o.name) }])]}
-          onSubmit={async (v) => { if (await invite({ name: v.name, email: v.email, role: roleKey[v.role], orgId: db.orgs.find((o) => o.name === v.org)?.id })) { toast("Invitation email sent"); setOpen(false); } }} />
+      <PageHeader title={title} actions={canAdd && <Button onClick={() => setOpen(true)}><LuPlus />Add person</Button>} />
+      <DataTable rows={rows} exportName="users" columns={[{ key: "name", label: "Name" }, { key: "email", label: "Email or login ID" }, { key: "role", label: "Role", filter: true }, { key: "org", label: "Organisation" }, { key: "status", label: "Status", filter: true, render: (u) => <Badge>{u.status}</Badge> }]}
+        actions={(u) => u.id.endsWith(session?.userId ?? "-") || !canAdd ? null : <><Button size="sm" variant="outline" onClick={() => update("staff", u.id, { status: u.status === "Disabled" ? "Active" : "Disabled" })}>{u.status === "Disabled" ? "Enable" : "Disable"}</Button>{u.role !== "Super Owner" && <ResetPasswordButton staffId={u.id} name={u.name} loginId={u.email} loginCode={orgOf(u.org ?? "")?.loginCode} onDone={setCredentials} />}</>} />
+      <Modal open={open} title="Add person" onClose={() => setOpen(false)}>
+        {open && <AccountForm onCancel={() => setOpen(false)} fields={[{ name: "role", label: "Role", type: "select", options: roles }, ...(admins ? [] : [{ name: "org", label: "Organisation", type: "select" as const, options: db.orgs.map((o) => o.name) }])]}
+          toPerson={(v) => ({ role: roleKey[v.role], orgId: orgOf(v.org)?.id, loginCode: orgOf(v.org)?.loginCode })} onDone={(c) => { setOpen(false); setCredentials(c); }} />}
       </Modal>
+      <CredentialsModal value={credentials} onClose={() => setCredentials(null)} />
     </>
   );
 }
@@ -278,7 +324,7 @@ export function Features() {
   const [org, setOrg] = useState(db.orgs[0]?.id ?? "");
   return (
     <>
-      <PageHeader title="Feature access" description="Switching a feature off hides it for that organisation; Leads, Appointments and Invoicing are also blocked by the database." actions={<select aria-label="Organisation" className={`${inputClass} !w-64`} value={org} onChange={(e) => setOrg(e.target.value)}>{db.orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>} />
+      <PageHeader title="Feature access" description="The plan sets these. Change one here for a single organisation; changing its plan applies the plan again." actions={<select aria-label="Organisation" className={`${inputClass} !w-64`} value={org} onChange={(e) => setOrg(e.target.value)}>{db.orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>} />
       <div className="max-w-2xl"><FlagList title="Features" items={FEATURES.map((f) => ({ key: `feature:${org}:${f.name}`, label: f.name, hint: f.hint, on: true }))} /></div>
     </>
   );
@@ -382,7 +428,7 @@ export function FinanceOverview() {
 /** Money position per organisation across all subscription charges. */
 export function PaymentRecords({ title }: { title: string }) {
   const { db } = useScope();
-  const { range, picker } = useDateRange("All time");
+  const { range, picker } = useDateRange("All time", false);
   const list = db.subPayments.filter((p) => inRange(p.date, range));
   const total = (rows: SubPayment[], ...status: SubPayment["status"][]) => sum(rows.filter((p) => status.includes(p.status)), (p) => p.amount);
   const rows = [...new Set(list.map((p) => p.org))].map((org) => {
@@ -432,8 +478,7 @@ export function SaasOverview({ title }: { title: string }) {
   const { db } = useScope();
   const queue = db.orgs.filter((o) => o.status === "Trial" || o.status === "Pending");
   const near = db.orgs.flatMap((o) => {
-    const plan = db.plans.find((p) => p.name === o.plan);
-    if (!plan) return [];
+    const plan = limitsOf(o, db.plans);
     const over = ([["users", o.users, plan.users], ["branches", o.branches, plan.branches], ["storage", o.storageGb, plan.storageGb]] as const).filter(([, used, max]) => max > 0 && used / max >= 0.8);
     return over.length ? [{ id: o.id, name: o.name, plan: o.plan, text: over.map(([k, used, max]) => `${k} ${used}/${max}`).join(", ") }] : [];
   });
@@ -449,6 +494,20 @@ export function SaasOverview({ title }: { title: string }) {
         <Card title="Oldest open tickets"><Rows empty="No open tickets" items={[...open].sort((a, b) => a.created.localeCompare(b.created)).slice(0, 6).map((t) => ({ key: t.id, title: t.subject, sub: `${t.org} · ${date(t.created)}`, end: <Badge>{t.priority}</Badge> }))} /></Card>
         <Card title="Organisations by plan"><Donut data={countBy(db.orgs, (o) => o.plan)} /></Card>
       </Grid>
+    </>
+  );
+}
+
+export function Enquiries({ title }: { title: string }) {
+  const { db } = useScope();
+  const { update, toast } = useStore();
+  return (
+    <>
+      <PageHeader title={title} description="People who asked for a walkthrough on the public website." />
+      <DataTable rows={db.enquiries} exportName="website-enquiries" columns={[
+        { key: "created", label: "Date", render: (e) => date(e.created.slice(0, 10)) }, { key: "name", label: "Name" }, { key: "clinic", label: "Clinic" }, { key: "phone", label: "Phone" }, { key: "city", label: "City" }, { key: "email", label: "Email" }, { key: "message", label: "Message" },
+        { key: "status", label: "Status", filter: true, render: (e) => <select aria-label={`Status of ${e.name}`} className={`${inputClass} !w-32`} value={e.status} onChange={(x) => { update("enquiries", e.id, { status: x.target.value as "New" }); toast("Updated"); }}><option>New</option><option>Contacted</option><option>Closed</option></select> },
+      ]} />
     </>
   );
 }

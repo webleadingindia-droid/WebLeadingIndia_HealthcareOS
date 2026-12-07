@@ -14,8 +14,8 @@ Before deploying, run `npm run typecheck` and `npm run build`.
 ## Connect Supabase (live mode)
 1. Create a project at supabase.com. Choose a region suited to your data (for example Mumbai).
 2. SQL Editor: run these files in order, one at a time:
-   `supabase/migrations/0001_schema.sql`, `0002_functions.sql`, `0003_rls.sql`, `0004_access_controls.sql`, then `supabase/seed.sql` (plans only).
-   If you already ran the first three on an earlier version, run only `0004_access_controls.sql`.
+   `supabase/migrations/0001_schema.sql`, `0002_functions.sql`, `0003_rls.sql`, `0004_access_controls.sql`, `0005_saas_controls.sql`, `0006_scale.sql`, `0007_fast_policies.sql`, then `supabase/seed.sql` (plans only).
+   If you already ran an earlier version, run only the files newer than the last one you ran (for example 0006 and 0007 after the previous ZIP).
 3. Authentication settings:
    - Turn **off** public sign-ups (people join by invitation).
    - URL Configuration: Site URL `http://localhost:3000`, and add `http://localhost:3000/reset-password` to Redirect URLs.
@@ -47,3 +47,21 @@ It needs plain PostgreSQL 15+ and an **empty throwaway database**. Never point i
 - `supabase` migrations, seed, tests
 
 See `PROJECT_STATUS.md`, `FRONTEND_COMPLETION_REPORT.md` and `SECURITY_PRIVACY.md`.
+
+## Round 3 additions (run `supabase/migrations/0005_saas_controls.sql`)
+- Plan limits (users, branches, storage) enforced by the database; per-organisation overrides in Organisation details → Edit.
+- Trial and subscriptions end automatically on "Valid till"; a paid subscription charge extends access by one month.
+- Plans decide which modules are on (Subscription Plans → modules).
+- Admin and owners can create a login ID + temporary password (shown once; the person must choose their own at first sign-in) or send an email invitation. Needs SUPABASE_SERVICE_ROLE_KEY on the server.
+- Clinic sign-in page `/login?org=<code>` with clinic name and logo; logo and address on invoices.
+- Help and Support for clinics; Website Enquiries for the platform team.
+- Public website at `/`; sample-data app at the unlinked `/demo`. Optional env: NEXT_PUBLIC_CONTACT_EMAIL, NEXT_PUBLIC_CONTACT_PHONE.
+- Known limits: lists still load fully into the browser (no server pagination yet); the PDF does not include the logo (screen and print do); no online payments, 2FA or automatic WhatsApp/SMS.
+
+## Big data: how lists load (run `0006_scale.sql` and `0007_fast_policies.sql`)
+- **Paged on the server, one page at a time:** Leads, Patients, Invoices, Outstanding, Payments, Appointment history, and name search (lead search, patient pickers in the invoice and booking forms). Search, filters, sorting, totals and CSV export all run on the server (`/api/list`), so the browser never holds the whole table.
+- **Recent window:** dashboards, calendar, follow-ups, tasks and the report screens work on the last 215 days plus every open item (unpaid invoices, open follow-ups, unfinished cases, enquiries still in progress). Reports show "Last 30 days" first; choosing an earlier range (or All time) loads the earlier records from the server at that moment.
+- **Older records** open by id on their detail screens (lead, patient, invoice, appointment) and load on demand.
+- Invoice totals, paid amounts, balances and statuses are computed in the database (`invoice_view`), never typed in; money is still only counted from recorded payments.
+- Migration 0007 makes the row-level security checks remember their answer within a transaction (cleared automatically whenever roles, organisations, branch access, platform admins or settings change). Without it, counting 100,000 rows took about 15 seconds; with it, about 0.7 second. Access rules themselves are unchanged and are covered by the database tests.
+- Demo mode keeps its in-browser sample data and tables.

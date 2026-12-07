@@ -79,14 +79,14 @@ export function seed(): DB {
 
   const orgNames = [["Nova Fertility Demo", "IVF Centre", "Mumbai"], ["Sunrise Eye Demo", "Eye Hospital", "Pune"], ["SmileCraft Demo", "Dental Clinic", "Nagpur"], ["DermaGlow Demo", "Skin Clinic", "Surat"], ["Lifeline Demo Hospital", "Hospital", "Indore"], ["PrecisionLab Demo", "Diagnostic Centre", "Jaipur"], ["Aarogya Demo Care", "Hospital", "Nashik"], ["Vision Plus Demo", "Eye Hospital", "Kochi"], ["Cradle IVF Demo", "IVF Centre", "Hyderabad"], ["PearlDent Demo", "Dental Clinic", "Bhopal"], ["ClearSkin Demo", "Skin Clinic", "Delhi"], ["ScanPoint Demo", "Diagnostic Centre", "Chennai"]];
   const plans = [
-    { id: "PL-1", name: "Starter", price: 2999, users: 5, branches: 1, storageGb: 5, features: "Leads, Follow-ups, Appointments" },
-    { id: "PL-2", name: "Growth", price: 7999, users: 25, branches: 5, storageGb: 50, features: "Starter + Invoicing, Revenue Intelligence" },
-    { id: "PL-3", name: "Enterprise", price: 19999, users: 200, branches: 50, storageGb: 500, features: "Growth + Advanced Reports, Priority Support" },
+    { id: "PL-1", name: "Starter", price: 2999, users: 5, branches: 1, storageGb: 5, features: "Leads, Follow-ups, Appointments", modules: ["Leads", "Appointments"] },
+    { id: "PL-2", name: "Growth", price: 7999, users: 25, branches: 5, storageGb: 50, features: "Starter + Invoicing, Revenue Intelligence", modules: ["Leads", "Appointments", "Invoicing", "Revenue Intelligence"] },
+    { id: "PL-3", name: "Enterprise", price: 19999, users: 200, branches: 50, storageGb: 500, features: "Growth + Advanced Reports, Priority Support", modules: ["Leads", "Appointments", "Invoicing", "Revenue Intelligence", "Advanced Reports"] },
   ];
   const orgs = orgNames.map(([name, type, city], i) => {
     const plan = pick(plans, i * 2 + 1);
     const status = pick(["Active", "Active", "Active", "Trial", "Active", "Expired"] as const, i);
-    return { id: `ORG-${101 + i}`, name, type, city, plan: plan.name, status, users: 4 + ((i * 7) % 30), branches: 1 + (i % 4), mrr: status === "Active" ? plan.price : 0, storageGb: Math.round(plan.storageGb * (0.2 + (i % 5) * 0.17)), joined: day(-((i * 29) % 330) - 3), owner: `Owner ${i + 1}`, email: `owner${i + 1}@example.com` };
+    return { id: `ORG-${101 + i}`, name, type, city, plan: plan.name, status, users: 4 + ((i * 7) % 30), branches: 1 + (i % 4), mrr: status === "Active" ? plan.price : 0, expiresOn: day(status === "Expired" ? -4 : status === "Trial" ? 5 : 30 + i), loginCode: `demo${101 + i}`, storageGb: Math.round(plan.storageGb * (0.2 + (i % 5) * 0.17)), joined: day(-((i * 29) % 330) - 3), owner: `Owner ${i + 1}`, email: `owner${i + 1}@example.com` };
   });
   const subPayments = orgs.flatMap((o, i) => [0, 1, 2].map((m) => ({
     id: `SP-${2001 + i * 3 + m}`, org: o.name, plan: o.plan, amount: plans.find((p) => p.name === o.plan)!.price, date: day(-m * 30 - (i % 9) - 1), due: day(-m * 30 + 6 - (i % 9)),
@@ -109,6 +109,6 @@ export function seed(): DB {
       id: `SUP-${801 + i}`, subject, org: orgs[i].name, category: pick(["Access", "Billing", "Account", "Performance"], i), priority: pick(["High", "Medium", "Low"] as const, i), status: pick(["Open", "In progress", "Waiting", "Resolved"] as const, i), assignee: pick(["Support Agent A", "Support Agent B"], i), created: day(-i * 2), resolution: i % 4 === 3 ? "Guided the user through the steps." : "", messages: [{ from: orgs[i].owner, text: `${subject}. Could you help?`, date: day(-i * 2) }],
     })),
     audit: Array.from({ length: 30 }, (_, i) => ({ id: `AU-${i + 1}`, date: day(-Math.floor(i / 3)), actor: pick(["Platform Owner", "SaaS Admin", "Support Agent A", "Finance Admin"], i), action: pick(["Signed in", "Updated plan", "Changed role", "Exported report", "Suspended user"], i), entity: pick(orgs, i).name, ip: `192.0.2.${i + 10}` })),
-    flags: {},
+    flags: {}, enquiries: [],
   };
 }

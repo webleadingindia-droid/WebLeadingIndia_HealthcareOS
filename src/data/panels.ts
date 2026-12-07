@@ -18,12 +18,12 @@ export const PANELS: Record<string, Panel> = {
     Overview: [["", "Platform Overview", "superDashboard", "grid"], ["analytics", "Platform Analytics", "platformAnalytics", "chart"], ["usage", "Usage Analytics", "usage", "activity"]],
     Organisations: [["organisations", "Organisations", "orgs", "building"], ["organisations-new", "Add Organisation", "orgAdd", "plus"], ["organisation-details", "Organisation Details", "orgDetail", "info"], ["registrations", "Registrations", "registrations", "inbox"]],
     Billing: [["subscriptions", "Subscriptions", "subscriptions", "repeat"], ["plans", "Subscription Plans", "plans", "layers"], ["revenue", "Platform Revenue", "platformRevenue", "rupee"], ["payments", "Payment Records", "platformPayments", "card"]],
-    People: [["admins", "Admin Management", "admins", "shield"], ["users", "User Management", "users", "users"], ["support", "Support Tickets", "tickets", "ticket"]],
+    People: [["admins", "Admin Management", "admins", "shield"], ["users", "User Management", "users", "users"], ["support", "Support Tickets", "tickets", "ticket"], ["enquiries", "Website Enquiries", "enquiries", "inbox"]],
     System: [["storage", "Storage Monitoring", "storage", "database"], ["features", "Feature Access", "features", "toggle"], ["audit-logs", "Audit Logs", "audit", "list"], ["security", "Security Settings", "security", "lock"], ["configuration", "Platform Configuration", "platformConfig", "settings"], profile],
   } },
   "saas-admin": { name: "SaaS Admin", user: "SaaS Admin", area: "platform", blurb: "Onboarding, plans, features and usage", groups: {
     Workspace: [["", "SaaS Overview", "saasDashboard", "grid"], ["organisations", "Organisations", "orgs", "building"], ["onboarding", "Onboarding", "onboarding", "plus"], ["subscriptions", "Subscriptions", "subscriptions", "repeat"], ["plans", "Plan Management", "plans", "layers"], ["features", "Feature Management", "features", "toggle"]],
-    Operations: [["users", "User Management", "users", "users"], ["usage", "Usage Monitoring", "usage", "activity"], ["support", "Support Management", "tickets", "ticket"], ["reports", "Reports", "platformReports", "file"], profile],
+    Operations: [["users", "User Management", "users", "users"], ["usage", "Usage Monitoring", "usage", "activity"], ["support", "Support Management", "tickets", "ticket"], ["enquiries", "Website Enquiries", "enquiries", "inbox"], ["reports", "Reports", "platformReports", "file"], profile],
   } },
   support: { name: "Support Admin", user: "Support Agent A", area: "platform", blurb: "Tickets and resolutions, without patient data", groups: {
     Desk: [["", "Support Dashboard", "supportDashboard", "grid"], ["tickets", "Support Tickets", "tickets", "ticket"], ["ticket-details", "Ticket Details", "ticketDetail", "info"], ["organisations", "Organisation Support", "orgSupport", "building"]],
@@ -39,12 +39,12 @@ export const PANELS: Record<string, Panel> = {
     Growth: [org.leads, org.patients, org.followups, org.appts, ["services", "Services", "services", "layers"], ["conversions", "Treatment Conversions", "conversions", "columns"]],
     Billing: [["invoices", "Invoices", "invoices", "file"], ["payments", "Payments", "payments", "card"]],
     Team: [["staff", "Staff", "staff", "users"], ["branches", "Branches", "branches", "building"], org.tasks, org.notices],
-    Administration: [["subscription", "Subscription", "mySubscription", "repeat"], ["settings", "Organisation Settings", "orgSettings", "settings"], ["users", "User Management", "orgUsers", "shield"], ["permissions", "Permissions", "permissions", "lock"], ["documents", "Documents", "documents", "file"], profile],
+    Administration: [["subscription", "Subscription", "mySubscription", "repeat"], ["settings", "Organisation Settings", "orgSettings", "settings"], ["users", "User Management", "orgUsers", "shield"], ["permissions", "Permissions", "permissions", "lock"], ["documents", "Documents", "documents", "file"], ["help", "Help and Support", "help", "ticket"], profile],
   } },
   clinic: { name: "Clinic Admin", user: "Sunita Iyer", area: "org", blurb: "Daily clinic operations", groups: {
     Operations: [["", "Clinic Dashboard", "clinicDashboard", "grid"], ["leads", "Lead Management", "leads", "target"], ["patients", "Patient Management", "patients", "users"], ["follow-ups", "Follow-up Management", "followups", "phone"], ["appointments", "Appointments", "appointments", "calendar"], ["conversions", "Service Conversion", "conversions", "columns"]],
     Finance: [["invoices", "Invoices", "invoices", "file"], ["payments", "Payments", "payments", "card"], ["revenue", "Revenue Reports", "revenueReports", "chart"]],
-    Management: [["staff", "Staff Management", "staff", "users"], ["branches", "Branch Management", "branches", "building"], ["tasks", "Task Management", "tasks", "check"], org.notices, ["documents", "Documents", "documents", "file"], ["settings", "Clinic Settings", "orgSettings", "settings"]],
+    Management: [["staff", "Staff Management", "staff", "users"], ["branches", "Branch Management", "branches", "building"], ["tasks", "Task Management", "tasks", "check"], org.notices, ["documents", "Documents", "documents", "file"], ["settings", "Clinic Settings", "orgSettings", "settings"], ["help", "Help and Support", "help", "ticket"]],
   } },
   branch: { name: "Branch Manager", user: "Deepak Shah", area: "org", branch: "Andheri", blurb: "One branch: pipeline, team and collections", groups: {
     Branch: [["", "Branch Dashboard", "branchDashboard", "grid"], ["leads", "Branch Leads", "leads", "target"], ["patients", "Patient Overview", "patients", "users"], org.followups, org.appts],

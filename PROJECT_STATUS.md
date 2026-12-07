@@ -42,13 +42,13 @@ Migrations written and tested locally. **Not applied to any Supabase project. Co
 ## Known limits
 - No automatic reminders (needs an SMS/WhatsApp/email provider and a scheduler). Staff send them with one click.
 - No two-step verification and no payment gateway.
-- Plan limits on users, branches and storage are shown but not enforced.
+- Plan limits are enforced in the database (round 3); expiry is checked at request time, not by a scheduler.
 - Permissions switch whole modules per role, not individual people or actions.
 - Notifications are created only for new appointments and assigned tasks; "read" is shared for organisation-wide notices.
 - PDF download covers Latin characters only; browser Print handles other scripts.
 - Not used from the requested stack: shadcn/ui, Recharts, TanStack Table, React Hook Form, lucide-react (package installs were unavailable). No Edge Functions.
-- Live mode loads up to 20,000 rows per table into the browser; add server pagination before large volumes.
-- The public landing page text was written for demo mode; review it before going live.
+- Live mode: big lists are paged on the server; dashboards and reports use the recent window (see Round 4).
+- The public website (round 3) has no invented clients or numbers; add your real contact details in the environment file.
 - Login rate limiting relies on Supabase Auth.
 
 ## Next task
@@ -59,3 +59,12 @@ Migrations written and tested locally. **Not applied to any Supabase project. Co
 ## Commands
     npm install
     npm run dev
+
+## Round 3 (2026-12-06)
+Migration 0005; limits, expiry, plan modules, login ID + temporary password, clinic help desk, branding, website enquiries, new public website, hidden /demo. Tests: DB 94 checks, live e2e 71, demo 53, 138 routes at 3 widths. 
+
+## Round 4 (2026-12-06): server-side pagination and scale
+Migrations 0006 (invoice_view, working-set functions, listing and search indexes) and 0007 (fast, cache-safe permission checks). `/api/list` pages leads, patients, invoices, payments, appointments (history) with server search, filters, sort and totals. `/api/data` loads only the last 215 days plus open items; `extend()` loads earlier ranges for reports; `ensure()` loads old records for detail screens. Name pickers in the invoice and booking forms search the server.
+Measured on a local PostgreSQL with 100,000 leads, patients, invoices and payments (row-level security on, owner role): one page of 10 about 4 ms, deep page (offset 5,000) about 40 ms, total count of all leads about 0.7 s, status count about 0.1 s, name search about 0.9 s. Opening the app loads the working set: about 4 s for the invoice and payment working set in this test, where 20% of all invoices were deliberately left unpaid, which is far higher than a normal clinic.
+Still window-based, not paged: dashboards, calendar, follow-up screens, task lists, reports (they load earlier ranges on request). Duplicate-phone warnings in the browser look only at the window; the database still rejects true duplicates.
+Not tested here: a real Supabase project (no credentials), numbers on Supabase's hosted hardware.

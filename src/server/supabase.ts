@@ -11,12 +11,16 @@ export async function api(path: string, { method = "GET", body, token = ANON, ke
   if (!URL_ || !ANON) throw new DataError("Supabase is not configured", 503);
   const res = await fetch(`${URL_}${path}`, {
     method, cache: "no-store",
-    headers: { apikey: key, ...(token.startsWith("sb_") ? {} : { Authorization: `Bearer ${token}` }), "Content-Type": "application/json", ...(prefer ? { Prefer: prefer } : {}) },    body: body === undefined ? undefined : JSON.stringify(body),
+    // New-style sb_publishable_ / sb_secret_ keys are not JWTs: they go in "apikey" only. A user's token goes in Authorization.
+    headers: { apikey: key, ...(token.startsWith("sb_") ? {} : { Authorization: `Bearer ${token}` }), "Content-Type": "application/json", ...(prefer ? { Prefer: prefer } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { /* non-JSON error page */ }
-  return { status: res.status, data };
+  // "0-9/123": the total number of rows matching, sent when the request asks for Prefer: count=exact.
+  const total = /\/(\d+)$/.exec(res.headers.get("content-range") ?? "");
+  return { status: res.status, data, count: total ? Number(total[1]) : undefined };
 }
 export const restFor = (token: string): Rest => (path, init) => api(`/rest/v1/${path}`, { ...init, token });
 
@@ -35,14 +39,14 @@ export async function clearTokens() {
 export async function requireUser() {
   const jar = await cookies();
   let token = jar.get(ACCESS)?.value;
-  let user = token ? await api("/auth/v1/user", { token }) : null;
+  let user: Awaited<ReturnType<typeof api>> | null = token ? await api("/auth/v1/user", { token }) : null;
   if (!user || user.status !== 200) {
     const refresh = jar.get(REFRESH)?.value;
     const next = refresh ? await api("/auth/v1/token?grant_type=refresh_token", { method: "POST", body: { refresh_token: refresh } }) : null;
     if (!next || next.status !== 200) throw new DataError("Please sign in", 401);
     await saveTokens(next.data);
     token = next.data.access_token as string;
-    user = { status: 200, data: next.data.user };
+    user = { status: 200, data: next.data.user, count: undefined };
   }
   return { user: user.data as { id: string; email: string }, token: token!, rest: restFor(token!), org: jar.get(ORG)?.value };
 }

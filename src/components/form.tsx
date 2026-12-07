@@ -1,10 +1,12 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { z } from "zod";
 import { Button, cn } from "./ui";
 
 export interface Field {
-  name: string; label: string; type?: "text" | "email" | "tel" | "number" | "date" | "time" | "select" | "textarea" | "password";
+  name: string; label: string; type?: "text" | "email" | "tel" | "number" | "date" | "time" | "select" | "textarea" | "password" | "suggest";
+  /** For "suggest": look names up on the server as the person types. The value must be one of the answers. */
+  search?: (q: string) => Promise<string[]>;
   options?: readonly string[]; optional?: boolean; full?: boolean; schema?: z.ZodTypeAny;
 }
 function schemaFor(f: Field): z.ZodTypeAny {
@@ -19,6 +21,15 @@ function schemaFor(f: Field): z.ZodTypeAny {
   if (f.type === "tel") s = z.string().trim().regex(/^[6-9]\d{9}$/, "Enter a 10-digit Indian mobile number");
   return f.optional ? z.union([z.literal(""), s]) : s;
 }
+function Suggest({ field, ...props }: { field: Field; id: string; name: string; value: string; className: string; onChange: (e: { target: { value: string } }) => void; "aria-invalid": boolean }) {
+  const [found, setFound] = useState<string[]>([]);
+  useEffect(() => {
+    if (props.value.trim().length < 2) return setFound([]);
+    const t = setTimeout(() => field.search?.(props.value.trim()).then(setFound, () => setFound([])), 250);
+    return () => clearTimeout(t);
+  }, [props.value]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <><input {...props} autoComplete="off" list={`${props.id}-list`} placeholder="Type a name or number" /><datalist id={`${props.id}-list`}>{found.map((o) => <option key={o} value={o} />)}</datalist></>;
+}
 export const inputClass = "h-9 w-full rounded-lg border border-line bg-white px-3 text-sm placeholder:text-slate-400 focus:border-brand-600";
 
 /** Zod-validated form generated from field definitions. Returns coerced values. */
@@ -29,11 +40,14 @@ export function Form({ fields, initial = {}, submit = "Save", onSubmit, onCancel
   const start = () => Object.fromEntries(fields.map((f) => [f.name, String((initial as Record<string, unknown>)[f.name] ?? "")]));
   const [values, setValues] = useState<Record<string, string>>(start);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const handle = (e: FormEvent) => {
+  const handle = async (e: FormEvent) => {
     e.preventDefault();
     const result = z.object(Object.fromEntries(fields.map((f) => [f.name, schemaFor(f)]))).safeParse(values);
     if (!result.success) return setErrors(Object.fromEntries(result.error.issues.map((i) => [String(i.path[0]), i.message])));
     const extra = check?.(result.data) ?? {};
+    for (const f of fields) {
+      if (f.type === "suggest" && f.search && !extra[f.name] && !(await f.search(values[f.name].trim())).includes(values[f.name].trim())) extra[f.name] = "Choose one from the list";
+    }
     setErrors(extra);
     if (Object.keys(extra).length) return;
     onSubmit(result.data);
@@ -52,7 +66,7 @@ export function Form({ fields, initial = {}, submit = "Save", onSubmit, onCancel
             <label htmlFor={f.name} className="mb-1 block text-xs font-medium text-slate-600">{f.label}{!f.optional && <span className="text-red-500"> *</span>}</label>
             {f.type === "select" ? (
               <select {...props}><option value="">Select…</option>{f.options?.map((o) => <option key={o}>{o}</option>)}</select>
-            ) : f.type === "textarea" ? <textarea {...props} /> : <input {...props} type={f.type ?? "text"} />}
+            ) : f.type === "suggest" ? <Suggest field={f} {...props} /> : f.type === "textarea" ? <textarea {...props} /> : <input {...props} type={f.type ?? "text"} />}
             {errors[f.name] && <p role="alert" className="mt-1 text-xs text-red-600">{errors[f.name]}</p>}
           </div>
         );
