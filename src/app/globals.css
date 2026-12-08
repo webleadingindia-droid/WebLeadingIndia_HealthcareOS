@@ -25,3 +25,7 @@ button:disabled { cursor: not-allowed; }
   .no-print { display: none !important; }
   body { background: #fff; }
 }
+
+/* Website pages only: no visible page scrollbar (wheel, touch and keyboard scrolling still work). The signed-in panels are not affected. */
+html:has(.site-root) { scrollbar-width: none; -ms-overflow-style: none; }
+html:has(.site-root)::-webkit-scrollbar { display: none; }

@@ -48,7 +48,8 @@ Migrations written and tested locally. **Not applied to any Supabase project. Co
 - PDF download covers Latin characters only; browser Print handles other scripts.
 - Not used from the requested stack: shadcn/ui, Recharts, TanStack Table, React Hook Form, lucide-react (package installs were unavailable). No Edge Functions.
 - Live mode: big lists are paged on the server; dashboards and reports use the recent window (see Round 4).
-- The public website (round 3) has no invented clients or numbers; add your real contact details in the environment file.
+- The public website is now 7 pages (Home, Features, Solutions, How it works, Pricing, Security, Contact) with screenshots, built with Tailwind server components; it has no invented clients, testimonials or numbers, and no legal pages (privacy policy and terms need your own text). Pricing numbers are copied from the seed plans.
+- The earlier note still applies: add your real contact details in the environment file.
 - Login rate limiting relies on Supabase Auth.
 
 ## Next task

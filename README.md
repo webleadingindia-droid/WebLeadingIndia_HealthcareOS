@@ -55,7 +55,7 @@ See `PROJECT_STATUS.md`, `FRONTEND_COMPLETION_REPORT.md` and `SECURITY_PRIVACY.m
 - Admin and owners can create a login ID + temporary password (shown once; the person must choose their own at first sign-in) or send an email invitation. Needs SUPABASE_SERVICE_ROLE_KEY on the server.
 - Clinic sign-in page `/login?org=<code>` with clinic name and logo; logo and address on invoices.
 - Help and Support for clinics; Website Enquiries for the platform team.
-- Public website at `/`; sample-data app at the unlinked `/demo`. Optional env: NEXT_PUBLIC_CONTACT_EMAIL, NEXT_PUBLIC_CONTACT_PHONE.
+- Public website (round 5, 7 pages with screenshots): `/` Home, `/features`, `/solutions` (by role and clinic type), `/how-it-works`, `/pricing` (3 plans, comparison table, FAQ), `/security`, `/contact` (enquiry form). Content lives in `src/data/marketing.ts`; screenshots in `public/site/` (from the sample-data view, no real patient data). Plan prices there mirror `supabase/seed.sql`: if you change a plan in the platform panel, update `PLANS` in `marketing.ts` too. Sample-data app at the unlinked `/demo`. Optional env: NEXT_PUBLIC_CONTACT_EMAIL, NEXT_PUBLIC_CONTACT_PHONE.
 - Known limits: lists still load fully into the browser (no server pagination yet); the PDF does not include the logo (screen and print do); no online payments, 2FA or automatic WhatsApp/SMS.
 
 ## Big data: how lists load (run `0006_scale.sql` and `0007_fast_policies.sql`)
